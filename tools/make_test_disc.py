@@ -351,9 +351,10 @@ def nv_pck(scr, lbn, evobu_ea, refs, s_ptm, e_ptm, evob_idn, c_idn, c_eltm):
     return pack_header(scr) + body
 
 
-def mux(gops, audio, cell_starts, evob_idn, base_lbn):
+def mux(gops, audio, cell_starts, evob_idn, base_lbn, extra=None):
     """Multiplexes an EVOB: per GOP an EVOBU (navigation pack, then video and audio packets by time).
-    `cell_starts` are the GOP numbers that start cells. Returns the EVOB's bytes and its EVOBUs."""
+    `cell_starts` are the GOP numbers that start cells; `extra` maps a GOP number to packets that go right after
+    its navigation pack (highlight information, button sub-pictures). Returns the EVOB's bytes and its EVOBUs."""
     packs = []
     evobus = []
     scr = 0
@@ -400,14 +401,18 @@ def mux(gops, audio, cell_starts, evob_idn, base_lbn):
         # By time: video by decoding time, audio by presentation time; video first on a tie.
         order = sorted([(t, 0, i, pkt) for i, (pkt, t, _) in enumerate(vpk)]
                        + [(t, 1, i, pkt) for i, (pkt, t, _) in enumerate(apk)])
-        n_packs = 1 + len(order)
+        ex = (extra or {}).get(gi, [])
+        n_packs = 1 + len(ex) + len(order)
         lbn = base_lbn + len(packs)
         # The end of the first reference picture: its last pack, relative to the navigation pack.
-        ref_pack = 1 + next(n for n, o in enumerate(order) if o[1] == 0 and o[2] == ref_pkt)
+        ref_pack = 1 + len(ex) + next(n for n, o in enumerate(order) if o[1] == 0 and o[2] == ref_pkt)
         scr = max(scr + PACK_TICKS if packs else 0, g[0].dts - SCR_LEAD)
         cell_eltm = bcd_time(frame - cell_frame)
         packs.append(nv_pck(scr, lbn, n_packs - 1, (ref_pack, ref_pack, ref_pack), s_ptm, e_ptm, evob_idn,
                             cell + 1, cell_eltm))
+        for pkt in ex:
+            scr += PACK_TICKS
+            packs.append(fill_pack(scr, pkt))
         for t, _, _, pkt in order:
             scr = max(scr + PACK_TICKS, t - SCR_LEAD)
             packs.append(fill_pack(scr, pkt))
@@ -434,7 +439,7 @@ class Title:
         return out
 
 
-def make_title(ffmpeg, font, work, name, segments, evob_idn=1, base_lbn=0, cache=None):
+def make_title(ffmpeg, font, work, name, segments, evob_idn=1, base_lbn=0, cache=None, extra=None):
     if cache is not None and name in cache:
         gops, audio = cache[name]
     else:
@@ -448,7 +453,7 @@ def make_title(ffmpeg, font, work, name, segments, evob_idn=1, base_lbn=0, cache
     for s in segments:
         cell_starts.append(g)
         g += s.gops
-    evob, evobus = mux(gops, audio, cell_starts, evob_idn, base_lbn)
+    evob, evobus = mux(gops, audio, cell_starts, evob_idn, base_lbn, extra)
     return Title(name, segments, evob, evobus)
 
 
@@ -464,19 +469,23 @@ def cmd_jump_tt(tt):
     return bytes([0x30, 0x02, 0, 0, 0, tt, 0, 0])
 
 
-def pgci(title, evob_idn, post=()):
-    """A title PGC: one program and cell per chapter, and the post commands. The EVOBUs' addresses are
-    already in VTSTT_EVOBS."""
+def pgci(title, evob_idn, post=(), still=0):
+    """A title PGC: one program and cell per chapter, the post commands, the menu palette, and `still` seconds
+    (255: until a button is pressed) on its last picture. The EVOBUs' addresses are already in VTSTT_EVOBS."""
     cells = []
     for c, seg in enumerate(title.segments):
         units = [e for e in title.evobus if e.cell == c]
         cat = (0x02000000 if c == 0 else 0x08000000)  # STC discontinuity at the EVOB's start, then seamless
+        if c + 1 == len(title.segments):
+            cat |= still << 8
         cells.append((cat, seg.frames, units[0].lbn, units[-1].lbn, units[-1].lbn + units[-1].packs - 1))
     n = len(cells)
     gi = bytearray(304)
     struct.pack_into(">HH", gi, 0, n, n)
     gi[4:8] = bcd_time(title.frames)
     struct.pack_into(">H", gi, 12, 0x8000)  # audio stream 0: decoding stream 0
+    for i, yuv in enumerate(PALETTE):
+        struct.pack_into(">I", gi, 240 + 4 * i, yuv)
     cmdt = b""
     if post:
         cmdt = struct.pack(">HHHHH", 0, len(post), 0, 0, 10 + 8 * len(post) - 1) + b"".join(post)
@@ -510,7 +519,7 @@ def write_standard(root, titles):
     pgcs, all_cells = [], []
     for i, t in enumerate(titles):
         post = (cmd_jump_tt(i + 2),) if i + 1 < len(titles) else ()
-        p, cells = pgci(t, i + 1, post)
+        p, cells = pgci(t, i + 1, post, 255 if i == 0 else 0)
         pgcs.append(p)
         all_cells.append(cells)
     srp = b""
@@ -612,6 +621,65 @@ def write_standard(root, titles):
     for ext in ("IFO", "BUP"):
         with open(os.path.join(d, f"HV000I01.{ext}"), "wb") as f:
             f.write(vmgi)
+
+
+# ---- the intro's button menu (Standard Content) ---------------------------------------------------------------
+
+# PGC palette, 0x00YYCrCb: black, grey (the buttons), yellow (selected), red (pressed).
+PALETTE = [0x00108080, 0x00b48080, 0x00d29210, 0x0051f05a] + [0x00108080] * 12
+# Play (title 2) above Replay (title 1), in 1920x1080 video coordinates: sx, ex, sy, ey.
+BUTTONS = [((660, 1259, 800, 879), 2), ((660, 1259, 900, 979), 1)]
+
+
+def button_spu():
+    """A forced 2-bit sub-picture unit (long header) drawing the buttons in the pattern colour."""
+    sx, ex = min(b[0][0] for b in BUTTONS), max(b[0][1] for b in BUTTONS)
+    sy, ey = min(b[0][2] for b in BUTTONS), max(b[0][3] for b in BUTTONS)
+    rows = [1 if any(r[2] <= y <= r[3] for r, _ in BUTTONS) else 0 for y in range(sy, ey + 1)]
+    # A whole line in one pixel value: the 16-bit code with run 0 (to the end of the line).
+    top = b"".join(struct.pack(">H", px) for px in rows[0::2])
+    bottom = b"".join(struct.pack(">H", px) for px in rows[1::2])
+    pxa = 10
+    dcsq = pxa + len(top) + len(bottom)
+    area = (sx << 36 | ex << 24 | sy << 12 | ey).to_bytes(6, "big")
+    cmds = (b"\x00"  # FSTA_DSP: forced
+            + b"\x03" + struct.pack(">H", 0x0010)  # SET_COLOR: pattern grey, background black
+            + b"\x04" + struct.pack(">H", 0x00F0)  # SET_CONTR: pattern opaque, background transparent
+            + b"\x05" + area
+            + b"\x86" + struct.pack(">II", pxa, pxa + len(top))
+            + b"\xff")
+    body = top + bottom + struct.pack(">HI", 0, dcsq) + cmds  # one DCSQ, linking to itself
+    return struct.pack(">HII", 0, 10 + len(body), dcsq) + body
+
+
+def hli_data(start_ptm):
+    """HLI (Vol. 2 §5.2.8): the buttons from `start_ptm` through the still, button 1 selected, stream 0's
+    sub-picture as their picture. Colour 1: yellow when selected, red when pressed."""
+    b = bytearray(9780)
+    b[0:2] = b"HL"
+    struct.pack_into(">HIII", b, 2, 1, start_ptm, 0xFFFFFFFF, 0xFFFFFFFF)
+    b[23], b[26] = len(BUTTONS), 1
+    b[28] = 0x80  # SP_USE: stream 0 carries the buttons, decoding stream 0
+    struct.pack_into(">II", b, 60, 2 << 24 | 0xF << 8, 3 << 24 | 0xF << 8)
+    for i, ((sx, ex, sy, ey), tt) in enumerate(BUTTONS):
+        e = 6228 + 74 * i
+        pos = 1 << 46 | sx << 35 | ex << 24 | sy << 11 | ey
+        struct.pack_into(">IH", b, e, pos >> 16, pos & 0xFFFF)
+        n = len(BUTTONS)
+        b[e + 6:e + 10] = bytes([max(1, i), min(n, i + 2), i + 1, i + 1])  # up, down, left, right
+        b[e + 10:e + 18] = cmd_jump_tt(tt)
+    return bytes(b)
+
+
+def menu_packets():
+    """The packets after the intro's first navigation pack: the HLI in 5 HLI_PCKs, then the button SPU."""
+    h = hli_data(START_PTM)
+    out = []
+    for i in range(5):
+        part = h[2027 * i:2027 * (i + 1)]
+        out.append(b"\x00\x00\x01\xbf" + struct.pack(">H", 1 + len(part)) + b"\x08" + part)
+    out.append(pes(0xBD, b"\x20" + button_spu(), START_PTM))
+    return out
 
 
 # ---- Advanced Content ----------------------------------------------------------------------------------------
@@ -840,7 +908,7 @@ def main():
             font = "font" + os.path.splitext(font)[1]
         cache = {}
         if "standard" in kinds:
-            intro = make_title(ffmpeg, font, work, "INTRO", intro_segs, 1, 0, cache)
+            intro = make_title(ffmpeg, font, work, "INTRO", intro_segs, 1, 0, cache, {0: menu_packets()})
             feature = make_title(ffmpeg, font, work, "FEATURE", feature_segs, 2, len(intro.evob) // SECTOR, cache)
             write_standard(os.path.join(args.out, "standard"), [intro, feature])
         if "advanced" in kinds:
