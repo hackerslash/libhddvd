@@ -212,7 +212,7 @@ pub const Sidecar = struct {
                 n -= n % sector;
                 x.pos = if (n == 0) x.end else pos + n;
             }
-            const want = x.buttons | if (x.stream) |st| @as(u32, 1) << st else 0;
+            var want = x.buttons | if (x.stream) |st| @as(u32, 1) << st else 0;
             const palette = x.palette;
             x.lock.unlock();
             if (n == 0) {
@@ -224,7 +224,7 @@ pub const Sidecar = struct {
                 const pack = buf[off..][0..sector];
                 if (x.acc) |acc| acc.sector(pack);
                 if (scr(pack)) |t| last_pts = t;
-                if (x.nav) x.navPack(serial, pack, &hli_asm);
+                if (x.nav) want |= x.navPack(serial, pack, &hli_asm);
                 const pkt = subPicture(pack) orelse continue;
                 if (want & (@as(u32, 1) << pkt.stream) == 0) continue;
                 const u = &units[pkt.stream];
@@ -274,9 +274,10 @@ pub const Sidecar = struct {
         x.gen +%= 1;
     }
 
-    /// A navigation pack's PCI (the EVOBU's user operation mask) and highlight information.
-    fn navPack(x: *Sidecar, serial: u32, s: *const [sector]u8, asm_: *hli.Assembler) void {
-        if (!std.mem.eql(u8, s[0..4], &.{ 0, 0, 1, 0xba })) return;
+    /// A navigation pack's PCI (the EVOBU's user operation mask) and highlight information. Returns the button
+    /// streams of a highlight completed by this pack, collected from here on: their units may follow at once.
+    fn navPack(x: *Sidecar, serial: u32, s: *const [sector]u8, asm_: *hli.Assembler) u32 {
+        if (!std.mem.eql(u8, s[0..4], &.{ 0, 0, 1, 0xba })) return 0;
         var q: usize = 14 + @as(usize, s[13] & 7);
         while (q + 7 <= sector and std.mem.eql(u8, s[q..][0..3], &.{ 0, 0, 1 })) {
             const len = std.mem.readInt(u16, s[q + 4 ..][0..2], .big);
@@ -287,21 +288,28 @@ pub const Sidecar = struct {
                     0x00 => if (data.len >= 12) { // PCI_GI: +8 EVOBU_UOP_CTL
                         x.lock.lock();
                         defer x.lock.unlock();
-                        if (x.serial != serial) return;
+                        if (x.serial != serial) return 0;
                         x.uop = std.mem.readInt(u32, data[8..12], .big);
                     },
                     0x08 => if (asm_.feed(data)) |h| if (h.n_buttons > 0) {
                         x.lock.lock();
                         defer x.lock.unlock();
-                        if (x.serial != serial) return;
+                        if (x.serial != serial) return 0;
                         if (x.hlis.items.len == 8) _ = x.hlis.orderedRemove(0);
                         x.hlis.append(gpa, h) catch {};
+                        var mask: u32 = 0;
+                        for (h.sp_use) |u| if (u & 0x80 != 0) {
+                            mask |= @as(u32, 1) << @intCast(u & 0x1f);
+                        };
+                        x.buttons |= mask;
+                        return mask;
                     },
                     else => {},
                 }
             }
             q += 6 + len;
         }
+        return 0;
     }
 };
 

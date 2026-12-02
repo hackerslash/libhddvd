@@ -1,5 +1,5 @@
 //! A small in-memory file system: the File Cache's API Managed Area and the persistent storage devices (kept in
-//! memory only, nothing is written to disk). Paths are relative, "/"-separated and case-sensitive. No VLC
+//! memory; `save` and `load` let the host keep them on disk). Paths are relative, "/"-separated and case-sensitive. No VLC
 //! dependency.
 
 const std = @import("std");
@@ -193,6 +193,58 @@ pub const Fs = struct {
         };
         return n;
     }
+
+    /// The whole file system as bytes, for `load`.
+    pub fn save(fs: *const Fs, gpa: std.mem.Allocator) ![]u8 {
+        var out: std.Io.Writer.Allocating = .init(gpa);
+        errdefer out.deinit();
+        const w = &out.writer;
+        try w.writeAll(magic);
+        for (fs.nodes.keys(), fs.nodes.values()) |k, v| {
+            try w.writeInt(u32, @intCast(k.len), .little);
+            try w.writeAll(k);
+            try w.writeByte(@intFromBool(v.dir));
+            try w.writeInt(i64, v.created, .little);
+            try w.writeInt(i64, v.modified, .little);
+            try w.writeInt(u32, v.owner, .little);
+            try w.writeInt(u64, v.data.items.len, .little);
+            try w.writeAll(v.data.items);
+        }
+        return out.toOwnedSlice();
+    }
+
+    /// A file system saved by `save`; error.BadPath if the bytes are not one.
+    pub fn load(gpa: std.mem.Allocator, bytes: []const u8) Error!Fs {
+        var fs = Fs.init(gpa);
+        errdefer fs.deinit();
+        if (!std.mem.startsWith(u8, bytes, magic)) return error.BadPath;
+        var r: std.Io.Reader = .fixed(bytes[magic.len..]);
+        while (r.seek < r.end) {
+            const path = r.take(r.takeInt(u32, .little) catch return error.BadPath) catch return error.BadPath;
+            const dir = (r.takeByte() catch return error.BadPath) != 0;
+            var node: Node = .{
+                .dir = dir,
+                .created = r.takeInt(i64, .little) catch return error.BadPath,
+                .modified = r.takeInt(i64, .little) catch return error.BadPath,
+                .owner = r.takeInt(u32, .little) catch return error.BadPath,
+            };
+            const data = r.take(std.math.cast(usize, r.takeInt(u64, .little) catch return error.BadPath) orelse return error.BadPath) catch return error.BadPath;
+            if (!validPath(path) or path.len == 0 or fs.exists(path)) return error.BadPath;
+            try node.data.appendSlice(gpa, data);
+            const key = gpa.dupe(u8, path) catch |e| {
+                node.data.deinit(gpa);
+                return e;
+            };
+            fs.nodes.put(gpa, key, node) catch |e| {
+                gpa.free(key);
+                node.data.deinit(gpa);
+                return e;
+            };
+        }
+        return fs;
+    }
+
+    const magic = "HDDVDPS1";
 };
 
 // ---- tests --------------------------------------------------------------------------------------------------
@@ -232,4 +284,21 @@ test "files and directories" {
     try testing.expectError(error.IsADirectory, fs.read("a"));
     try testing.expectError(error.BadPath, fs.write("a/../x", "", 0, true));
     try testing.expectError(error.Exists, fs.makeDir("a/b.txt", 0));
+}
+
+test "save and load" {
+    var fs = Fs.init(testing.allocator);
+    defer fs.deinit();
+    try fs.write("HD_DVD/common/save.dat", "progress", 5, true);
+    fs.get("HD_DVD/common/save.dat").?.owner = 7;
+    const bytes = try fs.save(testing.allocator);
+    defer testing.allocator.free(bytes);
+    var back = try Fs.load(testing.allocator, bytes);
+    defer back.deinit();
+    try testing.expectEqualStrings("progress", try back.read("HD_DVD/common/save.dat"));
+    try testing.expect(back.isDir("HD_DVD/common"));
+    try testing.expectEqual(@as(u32, 7), back.get("HD_DVD/common/save.dat").?.owner);
+    try testing.expectEqual(@as(i64, 5), back.get("HD_DVD/common/save.dat").?.modified);
+    try testing.expectError(error.BadPath, Fs.load(testing.allocator, bytes[0 .. bytes.len - 1]));
+    try testing.expectError(error.BadPath, Fs.load(testing.allocator, "nope"));
 }

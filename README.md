@@ -70,6 +70,16 @@ AACS discs need the disc's key in a key database, `KEYDB.cfg` (the libaacs forma
 
 When the key is missing, `hddvd_open` fails and the log names the disc ID to look for.
 
+## Persistent storage
+
+What discs save (game scores, bookmarks, settings) is kept between sessions in one file:
+`~/Library/Application Support/libhddvd/storage.bin` on macOS, `%APPDATA%\libhddvd\storage.bin` on Windows,
+`$XDG_DATA_HOME/libhddvd/storage.bin` (or `~/.local/share/...`) elsewhere. `HDDVD_STORAGE` names another file.
+
+## Debugging
+
+`HDDVD_TRACE=1` logs every exception the disc's scripts throw, caught or not.
+
 ## Content trust
 
 Advanced Content is untrusted by default. Disc, File Cache and in-memory session storage are available. Network
@@ -92,7 +102,6 @@ Advanced Content (HDi):
 - Advanced Subtitles.
 - Playing Standard Content from Advanced Content (`StandardContentPlayer.play` does nothing).
 - Secondary video played from a file by script (`SecondaryVideoPlayer.play`), and clips with `sync="none"`.
-- Persistent storage is kept only until the disc closes.
 - Trick play: fast forward, fast reverse, slow motion and frame stepping (the API reports them as unsupported).
 - Video capture (`MainVideo.capture`) and image scaling (`changeImageSize`).
 - The markup audio object (`audio/x-wav` objects in a page).

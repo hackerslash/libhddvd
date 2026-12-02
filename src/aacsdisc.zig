@@ -229,7 +229,7 @@ fn loadDbText(obj: *const sys.Ctx) DbText {
         return .unreadable;
     }
     for (default_paths) |d| {
-        const base = env(d.env) orelse continue;
+        const base = sys.env(d.env) orelse continue;
         defer gpa.free(base);
         const path = std.fmt.allocPrintSentinel(gpa, "{s}{s}", .{ base, d.rel }, 0) catch return .none;
         defer gpa.free(path);
@@ -240,21 +240,6 @@ fn loadDbText(obj: *const sys.Ctx) DbText {
     }
     log(obj, sys.MSG_DBG, @src(), "AACS: no key database", .{});
     return .none;
-}
-
-extern "c" fn getenv(name: [*:0]const u8) ?[*:0]u8;
-
-/// An environment variable (owned): from the process environment on Windows (UTF-16, so any user name
-/// works), from the C library elsewhere (the same one VLC uses).
-fn env(name: []const u8) ?[]u8 {
-    if (builtin.os.tag == .windows) {
-        const e: std.process.Environ = .{ .block = .global };
-        return e.getAlloc(gpa, name) catch null;
-    }
-    var z: [64]u8 = undefined;
-    const nz = std.fmt.bufPrintSentinel(&z, "{s}", .{name}, 0) catch return null;
-    const v = getenv(nz.ptr) orelse return null;
-    return gpa.dupe(u8, std.mem.span(v)) catch null;
 }
 
 /// Reads a local file straight from the OS. Not through VLC: a stream would run VLC's stream filters and

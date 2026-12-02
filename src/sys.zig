@@ -2,6 +2,7 @@
 //! a disc image, and a lock that works across the host's threads.
 
 const std = @import("std");
+const builtin = @import("builtin");
 
 pub const MSG_INFO: c_int = 0;
 pub const MSG_ERR: c_int = 1;
@@ -131,4 +132,19 @@ pub fn nowUs() i64 {
 
 pub fn sleepMs(ms: u32) void {
     io().sleep(.fromMilliseconds(ms), .awake) catch {};
+}
+
+extern "c" fn getenv(name: [*:0]const u8) ?[*:0]u8;
+
+/// An environment variable (owned): from the process environment on Windows (UTF-16, so any user name
+/// works), from the C library elsewhere (the same one VLC uses).
+pub fn env(name: []const u8) ?[]u8 {
+    if (builtin.os.tag == .windows) {
+        const e: std.process.Environ = .{ .block = .global };
+        return e.getAlloc(std.heap.c_allocator, name) catch null;
+    }
+    var z: [64]u8 = undefined;
+    const nz = std.fmt.bufPrintSentinel(&z, "{s}", .{name}, 0) catch return null;
+    const v = getenv(nz.ptr) orelse return null;
+    return std.heap.c_allocator.dupe(u8, std.mem.span(v)) catch null;
 }

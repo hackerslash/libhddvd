@@ -18,6 +18,7 @@ const timeline = @import("adv/timeline.zig");
 const access_mod = @import("adv/access.zig");
 const engine = @import("adv/engine/engine.zig");
 const apps = @import("adv/markup/apps.zig");
+const player_api = @import("adv/script/player_api.zig");
 const planes = @import("adv/planes.zig");
 const sidecar_mod = @import("sidecar.zig");
 const fxout = @import("adv/fxout.zig");
@@ -162,6 +163,12 @@ pub const Session = struct {
             if (timeline.nextTitle(&s.pl, null)) |t| s.startTitle(t, 0) else s.stopped = true;
             return s;
         }
+        try s.startApps(null);
+        return s;
+    }
+
+    /// Starts the playlist's applications (with what a soft reset kept), then its first title.
+    fn startApps(s: *Session, kept: ?*player_api.Kept) !void {
         const scene = try apps.Apps.create(gpa, .{
             .pl = &s.pl,
             .loader = .{ .ctx = s.acc, .read = readForApps },
@@ -172,11 +179,53 @@ pub const Session = struct {
             .has_standard_content = s.has_standard_content,
             .log = logApps,
             .log_ctx = s,
+            .script_trace = traceScripts(),
+            .kept = kept,
         }, s.pl.aperture_w, s.pl.aperture_h);
         s.eng.setScene(scene, sys.nowUs());
         s.has_apps = true;
         if (s.pl.first_play != null) s.startTitle(null, 0) else if (timeline.nextTitle(&s.pl, null)) |t| s.startTitle(t, 0) else s.stopped = true;
-        return s;
+    }
+
+    /// Playlist.load: a soft reset with another playlist (§4.3.22.3). The applications restart with what Annex W
+    /// keeps (the General Parameters, the selected tracks and Application Group).
+    fn loadPlaylist(s: *Session, u: []const u8) !void {
+        const bytes = try s.acc.read(u);
+        defer gpa.free(bytes);
+        var pl = try xpl.parse(gpa, aca.unwrap(bytes));
+        // Everything that can fail comes before the swap: s.pl owns the new playlist from there on.
+        const frame, const new_uri = blk: {
+            errdefer pl.deinit();
+            if (!s.acc.trusted and pl.streaming_buffer_kb != 0) return error.NotPermitted;
+            const f = try planes.Frame.create(gpa, pl.aperture_w, pl.aperture_h);
+            errdefer f.unref();
+            break :blk .{ f, try gpa.dupe(u8, u) };
+        };
+        log(&s.ctx, sys.MSG_DBG, @src(), "soft reset: playlist %.*s", .{ @as(c_int, @intCast(u.len)), u.ptr });
+
+        var kept: player_api.Kept = .{};
+        defer kept.deinit(gpa);
+        if (s.eng.scene) |sc| {
+            apps.Apps.enterThread(sc.ctx);
+            kept = apps.Apps.takeKept(sc.ctx);
+        }
+        s.eng.deinit();
+        s.pl.deinit();
+        s.pl = pl;
+        gpa.free(s.playlist_uri);
+        s.playlist_uri = new_uri;
+        s.fs.setPlaylist(uri_mod.fileName(new_uri));
+        s.acc.configure(&s.pl);
+        s.eng = .init(gpa, s.pl.aperture_w, s.pl.aperture_h, s.pl.tick_base);
+        if (s.frame) |f| f.unref();
+        s.frame = frame;
+        s.title = null;
+        s.span = null;
+        s.evob = null;
+        s.held = false;
+        s.sub_track = null;
+        s.sub_visible = true;
+        try s.startApps(&kept);
     }
 
     fn load(s: *Session, fs: *vfs.Fs) !void {
@@ -520,8 +569,13 @@ pub const Session = struct {
 
     fn runCommands(s: *Session) void {
         const e = &s.eng;
+        var playlist: ?[]u8 = null;
+        defer if (playlist) |u| {
+            s.loadPlaylist(u) catch |err| log(&s.ctx, sys.MSG_ERR, @src(), "cannot load the playlist %.*s (%s)", .{ @as(c_int, @intCast(u.len)), u.ptr, @errorName(err).ptr });
+            gpa.free(u);
+        };
         defer e.outbox.clearRetainingCapacity();
-        for (e.outbox.items) |c| switch (c) {
+        for (e.outbox.items, 0..) |c, ci| switch (c) {
             .play_title => |i| if (i < s.pl.titles.len) s.startTitle(i, 0),
             .jump => |t| s.seek(t),
             .jump_title => |j| {
@@ -564,7 +618,16 @@ pub const Session = struct {
                 s.sub_alpha = a;
                 s.emitMix();
             },
-            .load_playlist => |u| gpa.free(u), // ponytail: Playlist.load (soft reset) not supported yet
+            .load_playlist => |u| {
+                // The engine restarts: the commands after this one were for the old playlist.
+                for (e.outbox.items[ci + 1 ..]) |rest| switch (rest) {
+                    .effect_play => |x| gpa.free(x.data),
+                    .load_playlist => |x| gpa.free(x),
+                    else => {},
+                };
+                playlist = u;
+                break;
+            },
             .outer_color, .standard_content => {},
         };
     }
@@ -633,3 +696,10 @@ pub const Session = struct {
         s.out.clearRetainingCapacity();
     }
 };
+
+/// HDDVD_TRACE=1 logs every exception the disc's scripts throw, caught or not (debugging).
+fn traceScripts() bool {
+    const v = sys.env("HDDVD_TRACE") orelse return false;
+    defer gpa.free(v);
+    return std.mem.eql(u8, v, "1");
+}

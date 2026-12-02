@@ -1,5 +1,5 @@
 //! The Data Access Manager (HD DVD Vol. 1 §4.3.8) and the File Cache Manager's player side: reading URIs from
-//! the disc, the File Cache, the persistent storage (in memory) and network servers (through VLC's own
+//! the disc, the File Cache, the persistent storage (kept on disk between sessions) and network servers (through VLC's own
 //! access modules), the File Cache resources (resman.zig) and the archives multiplexed in the P-EVOB
 //! (advpck.zig).
 
@@ -13,6 +13,7 @@ const uri = @import("uri.zig");
 const advpck = @import("advpck.zig");
 const resman = @import("resman.zig");
 const pstore = @import("pstore.zig");
+const memfs = @import("memfs.zig");
 const manifest = @import("manifest.zig");
 const filecache = @import("filecache.zig");
 const files_mod = @import("script/files.zig");
@@ -63,6 +64,7 @@ pub const Access = struct {
             .menu_language = lang,
             .trusted = obj.trust_content,
         };
+        a.loadStore();
         a.res.keys = fs.keys;
         a.res.cache.now_ms = wallMs;
         a.files = .{
@@ -178,12 +180,63 @@ pub const Access = struct {
     }
 
     pub fn destroy(a: *Access) void {
+        a.saveStore();
         a.collector.deinit();
         a.res.deinit();
         a.store.deinit();
         a.checked.deinit(gpa);
         gpa.free(a.menu_language);
         gpa.destroy(a);
+    }
+
+    /// The Required device's contents, kept between discs and sessions: $HDDVD_STORAGE, else a file in the
+    /// user's application data folder.
+    fn storePath() ?[]u8 {
+        if (sys.env("HDDVD_STORAGE")) |p| return p;
+        const base, const rel = switch (builtin.os.tag) {
+            .windows => .{ sys.env("APPDATA"), "\\libhddvd\\storage.bin" },
+            .macos => .{ sys.env("HOME"), "/Library/Application Support/libhddvd/storage.bin" },
+            else => if (sys.env("XDG_DATA_HOME")) |x| .{ @as(?[]u8, x), "/libhddvd/storage.bin" } else .{ sys.env("HOME"), "/.local/share/libhddvd/storage.bin" },
+        };
+        const b = base orelse return null;
+        defer gpa.free(b);
+        return std.mem.concat(gpa, u8, &.{ b, rel }) catch null;
+    }
+
+    fn loadStore(a: *Access) void {
+        const path = storePath() orelse return;
+        defer gpa.free(path);
+        const bytes = std.Io.Dir.cwd().readFileAlloc(sys.io(), path, gpa, .limited(pstore.required_capacity + (16 << 20))) catch return;
+        defer gpa.free(bytes);
+        var path_buf: [512]u8 = undefined;
+        const loaded = memfs.Fs.load(gpa, bytes) catch {
+            log(a.obj, sys.MSG_WARN, @src(), "persistent storage %s is damaged; starting empty", .{z(&path_buf, path)});
+            return;
+        };
+        const d = a.store.required();
+        d.fs.deinit();
+        d.fs = loaded;
+        log(a.obj, sys.MSG_DBG, @src(), "persistent storage %s", .{z(&path_buf, path)});
+    }
+
+    /// Written to a temporary file then renamed, so a crash never leaves half a store.
+    fn saveStore(a: *Access) void {
+        const path = storePath() orelse return;
+        defer gpa.free(path);
+        const bytes = a.store.required().fs.save(gpa) catch return;
+        defer gpa.free(bytes);
+        const io = sys.io();
+        const cwd = std.Io.Dir.cwd();
+        if (std.fs.path.dirname(path)) |dir| cwd.createDirPath(io, dir) catch {};
+        const tmp = std.mem.concat(gpa, u8, &.{ path, ".tmp" }) catch return;
+        defer gpa.free(tmp);
+        cwd.writeFile(io, .{ .sub_path = tmp, .data = bytes }) catch |err| {
+            log(a.obj, sys.MSG_WARN, @src(), "cannot save persistent storage (%s)", .{@errorName(err).ptr});
+            return;
+        };
+        cwd.rename(tmp, cwd, path, io) catch |err| {
+            log(a.obj, sys.MSG_WARN, @src(), "cannot save persistent storage (%s)", .{@errorName(err).ptr});
+        };
     }
 
     pub fn source(a: *Access) resman.Source {

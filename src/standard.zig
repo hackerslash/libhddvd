@@ -417,6 +417,13 @@ pub const Standard = struct {
     }
 
     fn promote(s: *Standard, h: hli.Hli) void {
+        // Status 2 repeats the highlight on screen, 3 changes only its commands: the selection stays.
+        if (s.hli) |*cur| if (h.status == 2 or h.status == 3) {
+            if (h.status == 3) for (&cur.buttons, h.buttons) |*b, nb| {
+                b.cmds = nb.cmds;
+            };
+            return;
+        };
         s.hli = h;
         s.activated = 0;
         s.selection_ended = false;
