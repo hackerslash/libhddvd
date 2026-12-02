@@ -7,23 +7,20 @@
 //! the plugin only ever sees plain data.
 
 const std = @import("std");
-const vlc = @import("vlc");
-const vlcio = @import("vlcio.zig");
+const sys = @import("sys.zig");
 const udf = @import("udf.zig");
 const aacs = @import("aacs.zig");
 const uri = @import("adv/uri.zig");
 
-pub const Error = error{NotFound} || vlcio.Error || udf.Error;
-
-extern fn hddvd_list_dir(obj: *vlc.vlc_object_t, url: [*:0]const u8, cb: *const fn (?*anyopaque, [*:0]const u8) callconv(.c) void, ctx: ?*anyopaque) c_int;
+pub const Error = error{ NotFound, OpenFailed, ReadFailed, SeekFailed, OutOfMemory } || udf.Error;
 
 pub const Fs = struct {
     gpa: std.mem.Allocator,
-    obj: *vlc.vlc_object_t,
+    obj: *const sys.Ctx,
     backend: union(enum) {
         /// Disc root folder (the folder that contains HVDVD_TS).
         dir: []u8,
-        image: struct { file: vlcio.File, volume: udf.Volume },
+        image: struct { file: ?sys.File, reader: sys.Reader, volume: udf.Volume },
     },
     /// The disc's AACS keys (owned; null: nothing to decrypt). Set once, before any reader thread starts.
     keys: ?*aacs.Keys = null,
@@ -33,27 +30,12 @@ pub const Fs = struct {
     bad: std.atomic.Value(u64) = .init(0),
 
     /// `path` is a disc image, the disc root folder, or its HVDVD_TS subfolder.
-    pub fn open(gpa: std.mem.Allocator, obj: *vlc.vlc_object_t, path: []const u8) Error!*Fs {
+    pub fn open(gpa: std.mem.Allocator, obj: *const sys.Ctx, path: []const u8) Error!*Fs {
+        // A regular file with a UDF signature is an image; anything else is treated as a folder.
+        if (sys.File.open(path)) |file| return openImage(gpa, obj, file, null) else |_| {}
         const fs = try gpa.create(Fs);
         errdefer gpa.destroy(fs);
         fs.* = .{ .gpa = gpa, .obj = obj, .backend = undefined };
-
-        // A regular file with a UDF signature is an image; anything else is treated as a folder.
-        const url = try vlcio.pathToUrl(gpa, path);
-        defer gpa.free(url);
-        if (vlcio.File.open(obj, url)) |file| {
-            fs.backend = .{ .image = .{ .file = file, .volume = undefined } };
-            const img = &fs.backend.image;
-            if (!udf.Volume.probe(img, imageRead)) {
-                img.file.close();
-                return error.NotFound;
-            }
-            img.volume = udf.Volume.open(gpa, img, imageRead) catch |err| {
-                img.file.close();
-                return err;
-            };
-            return fs;
-        } else |_| {}
 
         const trimmed = std.mem.trimEnd(u8, path, "/\\");
         const root = if (std.ascii.endsWithIgnoreCase(trimmed, "HVDVD_TS"))
@@ -61,6 +43,28 @@ pub const Fs = struct {
         else
             trimmed;
         fs.backend = .{ .dir = try canonicalPath(gpa, root) };
+        return fs;
+    }
+
+    /// A disc image read through the host's callback.
+    pub fn openReader(gpa: std.mem.Allocator, obj: *const sys.Ctx, reader: sys.Reader) Error!*Fs {
+        return openImage(gpa, obj, null, reader);
+    }
+
+    fn openImage(gpa: std.mem.Allocator, obj: *const sys.Ctx, file: ?sys.File, reader: ?sys.Reader) Error!*Fs {
+        const fs = gpa.create(Fs) catch |err| {
+            if (file) |f| @constCast(&f).close();
+            return err;
+        };
+        fs.* = .{ .gpa = gpa, .obj = obj, .backend = .{ .image = .{ .file = file, .reader = undefined, .volume = undefined } } };
+        const img = &fs.backend.image;
+        img.reader = reader orelse img.file.?.reader();
+        errdefer {
+            if (img.file) |*f| f.close();
+            gpa.destroy(fs);
+        }
+        if (!udf.Volume.probe(img, imageRead)) return error.NotFound;
+        img.volume = try udf.Volume.open(gpa, img, imageRead);
         return fs;
     }
 
@@ -90,14 +94,14 @@ pub const Fs = struct {
 
     pub fn close(fs: *Fs) void {
         if (fs.keys) |k| {
-            vlc.vlc_Log(fs.obj, vlc.VLC_MSG_DBG, "hddvd", @src().file, @src().line, @src().fn_name, "AACS: %llu packs decrypted, %llu without a key, %llu failing the check", fs.decrypted.load(.monotonic), fs.no_key.load(.monotonic), fs.bad.load(.monotonic));
+            sys.log(fs.obj, sys.MSG_DBG, @src(), "AACS: %llu packs decrypted, %llu without a key, %llu failing the check", .{ fs.decrypted.load(.monotonic), fs.no_key.load(.monotonic), fs.bad.load(.monotonic) });
             fs.gpa.destroy(k);
         }
         switch (fs.backend) {
             .dir => |d| fs.gpa.free(d),
             .image => |*img| {
                 img.volume.deinit();
-                img.file.close();
+                if (img.file) |*f| f.close();
             },
         }
         fs.gpa.destroy(fs);
@@ -105,7 +109,7 @@ pub const Fs = struct {
 
     fn imageRead(ctx: *anyopaque, offset: u64, buf: []u8) udf.Error!usize {
         const img: *@FieldType(@FieldType(Fs, "backend"), "image") = @ptrCast(@alignCast(ctx));
-        return img.file.pread(offset, buf) catch error.ReadFailed;
+        return img.reader.pread(offset, buf) catch error.ReadFailed;
     }
 
     /// The disc's label: an image's UDF volume identifier; empty for a folder.
@@ -149,9 +153,7 @@ pub const Fs = struct {
             .dir => |root| {
                 const p = try fs.folderPath(root, rel);
                 defer fs.gpa.free(p);
-                const url = try vlcio.pathToUrl(fs.gpa, p);
-                defer fs.gpa.free(url);
-                const f = vlcio.File.open(fs.obj, url) catch return error.NotFound;
+                const f = sys.File.open(p) catch return error.NotFound;
                 return .{ .fs = fs, .size = f.size, .impl = .{ .stream = f }, .crypt = fs.streamFor(rel) };
             },
             .image => |*img| {
@@ -205,33 +207,13 @@ pub const Fs = struct {
             .dir => |root| {
                 const p = try fs.folderPath(root, rel);
                 defer fs.gpa.free(p);
-                const url = try vlcio.pathToUrl(fs.gpa, p);
-                defer fs.gpa.free(url);
-                var ctx: ListCtx = .{ .gpa = gpa };
-                errdefer freeNames(gpa, ctx.names.items);
-                if (hddvd_list_dir(fs.obj, url.ptr, ListCtx.add, &ctx) != vlc.VLC_SUCCESS) return error.NotFound;
-                if (ctx.failed) return error.OutOfMemory;
-                return ctx.names.toOwnedSlice(gpa);
+                return sys.listDir(gpa, p) catch |err| switch (err) {
+                    error.OutOfMemory => error.OutOfMemory,
+                    else => error.NotFound,
+                };
             },
         }
     }
-
-    const ListCtx = struct {
-        gpa: std.mem.Allocator,
-        names: std.ArrayList([]u8) = .empty,
-        failed: bool = false,
-
-        fn add(p: ?*anyopaque, name: [*:0]const u8) callconv(.c) void {
-            const ctx: *ListCtx = @ptrCast(@alignCast(p));
-            const n = ctx.gpa.dupe(u8, std.mem.span(name)) catch return {
-                ctx.failed = true;
-            };
-            ctx.names.append(ctx.gpa, n) catch {
-                ctx.gpa.free(n);
-                ctx.failed = true;
-            };
-        }
-    };
 
     /// Reads a whole file (decrypted), or returns null if it does not exist.
     pub fn readFile(fs: *Fs, gpa: std.mem.Allocator, rel: []const u8) Error!?[]u8 {
@@ -254,7 +236,7 @@ pub const File = struct {
     fs: *Fs,
     size: u64,
     impl: union(enum) {
-        stream: vlcio.File,
+        stream: sys.File,
         image: udf.FileInfo,
     },
     /// An EVOB of an encrypted disc: its packs are decrypted as they are read.

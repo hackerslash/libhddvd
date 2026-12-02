@@ -1,7 +1,7 @@
 .{
-    .name = .vlc_hddvd,
-    .version = "1.0.0",
-    .fingerprint = 0xc410b34a1867961a,
+    .name = .libhddvd,
+    .version = "0.1.0",
+    .fingerprint = 0xd81689ef2bf536e5,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .stb = .{

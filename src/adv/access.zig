@@ -5,9 +5,8 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const vlc = @import("vlc");
+const sys = @import("../sys.zig");
 const vfs = @import("../vfs.zig");
-const vlcio = @import("../vlcio.zig");
 const xpl = @import("xpl.zig");
 const aca = @import("aca.zig");
 const uri = @import("uri.zig");
@@ -20,17 +19,8 @@ const files_mod = @import("script/files.zig");
 
 const gpa = std.heap.c_allocator;
 
-extern fn hddvd_now_us() i64;
-extern fn hddvd_inherit_string(obj: *vlc.vlc_object_t, name: [*:0]const u8) ?[*:0]u8;
-extern fn hddvd_inherit_bool(obj: *vlc.vlc_object_t, name: [*:0]const u8) bool;
-extern fn hddvd_free(p: ?*anyopaque) void;
 
-/// Largest file read from a network server.
-const max_network_file = 64 * 1024 * 1024;
-
-fn log(obj: *vlc.vlc_object_t, prio: c_int, src: std.builtin.SourceLocation, comptime fmt: [*:0]const u8, args: anytype) void {
-    @call(.auto, vlc.vlc_Log, .{ obj, prio, "hddvd", src.file, @as(c_uint, src.line), src.fn_name, fmt } ++ args);
-}
+const log = sys.log;
 
 fn z(buf: []u8, s: []const u8) [*:0]const u8 {
     const n = @min(s.len, buf.len - 1);
@@ -40,7 +30,7 @@ fn z(buf: []u8, s: []const u8) [*:0]const u8 {
 }
 
 pub const Access = struct {
-    obj: *vlc.vlc_object_t,
+    obj: *const sys.Ctx,
     fs: *vfs.Fs,
     store: pstore.Store,
     res: resman.Manager,
@@ -53,33 +43,28 @@ pub const Access = struct {
     /// Told of each resource that could not be loaded (the player tells the applications), on the demux thread.
     on_missing: ?struct { ctx: *anyopaque, f: *const fn (*anyopaque, []const u8) void } = null,
     /// The demux thread updates the File Cache while the engine thread reads it.
-    lock: vlc.vlc_mutex_t = undefined,
+    lock: sys.Mutex = .{},
     /// Files as the applications' scripts see them (Annex Z.3), over the File Cache, the store and the disc.
     files: files_mod.Files = undefined,
     trusted: bool = false,
     /// The Primary Video Set is being read from the disc: scripts cannot read disc files (Z.3).
     disc_busy: std.atomic.Value(bool) = .init(false),
 
-    pub fn create(obj: *vlc.vlc_object_t, fs: *vfs.Fs, disc: aca.DiscId) !*Access {
+    pub fn create(obj: *const sys.Ctx, fs: *vfs.Fs, disc: aca.DiscId) !*Access {
         const a = try gpa.create(Access);
         errdefer gpa.destroy(a);
-        var lang: []u8 = &.{};
-        if (hddvd_inherit_string(obj, "menu-language")) |s| {
-            defer hddvd_free(s);
-            lang = try gpa.dupe(u8, std.mem.span(s));
-        }
+        const lang = try gpa.dupe(u8, obj.menu_language);
         a.* = .{
             .obj = obj,
             .fs = fs,
-            .store = try pstore.Store.init(gpa, aca.DiscId.guid(disc.provider_id), @bitCast(hddvd_now_us())),
+            .store = try pstore.Store.init(gpa, aca.DiscId.guid(disc.provider_id), @bitCast(sys.nowUs())),
             .res = resman.Manager.init(gpa),
             .collector = .{ .gpa = gpa },
             .menu_language = lang,
-            .trusted = hddvd_inherit_bool(obj, "hddvd-trust-content"),
+            .trusted = obj.trust_content,
         };
         a.res.keys = fs.keys;
         a.res.cache.now_ms = wallMs;
-        vlc.vlc_mutex_init(&a.lock);
         a.files = .{
             .gpa = gpa,
             .temp = &a.res.cache.temp,
@@ -157,11 +142,11 @@ pub const Access = struct {
     }
 
     fn filesLock(ctx: *anyopaque) void {
-        vlc.vlc_mutex_lock(&of(ctx).lock);
+        of(ctx).lock.lock();
     }
 
     fn filesUnlock(ctx: *anyopaque) void {
-        vlc.vlc_mutex_unlock(&of(ctx).lock);
+        of(ctx).lock.unlock();
     }
 
     fn filesDiscBusy(ctx: *anyopaque) bool {
@@ -193,7 +178,6 @@ pub const Access = struct {
     }
 
     pub fn destroy(a: *Access) void {
-        vlc.vlc_mutex_destroy(&a.lock);
         a.collector.deinit();
         a.res.deinit();
         a.store.deinit();
@@ -228,14 +212,8 @@ pub const Access = struct {
                 return gpa.dupe(u8, try a.res.cache.temp.read(path));
             },
             .required, .additional, .common_required, .common_additional => return gpa.dupe(u8, try a.store.read(u)),
-            .network => {
-                const url = try gpa.dupeSentinel(u8, u, 0);
-                defer gpa.free(url);
-                var f = try vlcio.File.open(a.obj, url);
-                defer f.close();
-                if (f.size > max_network_file) return error.FileTooBig;
-                return f.readAll(gpa);
-            },
+            // ponytail: no network access yet (only trusted content reaches here); add a host fetch callback
+            .network => return error.UnsupportedUri,
         }
     }
 
@@ -243,14 +221,14 @@ pub const Access = struct {
         const a: *Access = @ptrCast(@alignCast(ctx));
         var b: [1024]u8 = undefined;
         switch (e) {
-            .loaded => |l| log(a.obj, vlc.VLC_MSG_DBG, @src(), "File Cache: %s loaded (%u bytes%s)", .{
+            .loaded => |l| log(a.obj, sys.MSG_DBG, @src(), "File Cache: %s loaded (%u bytes%s)", .{
                 z(&b, l.uri), @as(c_uint, @intCast(l.bytes)), if (l.pushed) " from the Advanced stream".ptr else "".ptr,
             }),
             .failed => |f| {
-                log(a.obj, vlc.VLC_MSG_ERR, @src(), "File Cache: cannot load %s (%s)", .{ z(&b, f.uri), @errorName(f.err).ptr });
+                log(a.obj, sys.MSG_ERR, @src(), "File Cache: cannot load %s (%s)", .{ z(&b, f.uri), @errorName(f.err).ptr });
                 if (a.on_missing) |m| m.f(m.ctx, f.uri);
             },
-            .unusable => |x| log(a.obj, vlc.VLC_MSG_DBG, @src(), "File Cache: the multiplexed %s is encrypted; reading %s", .{
+            .unusable => |x| log(a.obj, sys.MSG_DBG, @src(), "File Cache: the multiplexed %s is encrypted; reading %s", .{
                 z(b[0..256], x.name), z(b[256..], x.uri),
             }),
         }
@@ -261,8 +239,8 @@ pub const Access = struct {
     /// Caller frees.
     pub fn read(a: *Access, u: []const u8) ![]u8 {
         if (!uri.allowed(u, a.trusted)) return error.NotPermitted;
-        vlc.vlc_mutex_lock(&a.lock);
-        defer vlc.vlc_mutex_unlock(&a.lock);
+        a.lock.lock();
+        defer a.lock.unlock();
         if (a.res.lookup(u)) |d| return gpa.dupe(u8, d);
         if (uri.archiveMember(u) != null) return error.FileNotFound;
         const d = try a.fetch(u);
@@ -274,8 +252,8 @@ pub const Access = struct {
 
     /// Startup (§4.3.22.2 step 5): the Data Cache is configured for this playlist.
     pub fn configure(a: *Access, pl: *const xpl.Playlist) void {
-        vlc.vlc_mutex_lock(&a.lock);
-        defer vlc.vlc_mutex_unlock(&a.lock);
+        a.lock.lock();
+        defer a.lock.unlock();
         a.res.configure(pl);
         a.checked_playlist = false;
     }
@@ -286,8 +264,8 @@ pub const Access = struct {
 
     /// A title starts (null: the FirstPlayTitle) at title time `t`.
     pub fn startTitle(a: *Access, pl: *const xpl.Playlist, title: *const xpl.Title, first_play: bool, t: u64) void {
-        vlc.vlc_mutex_lock(&a.lock);
-        defer vlc.vlc_mutex_unlock(&a.lock);
+        a.lock.lock();
+        defer a.lock.unlock();
         a.collector.reset();
         a.res.setTitle(pl, title, first_play, a.language(pl)) catch {};
         a.checked.resize(gpa, title.apps.len, false) catch {};
@@ -297,16 +275,16 @@ pub const Access = struct {
 
     /// The timeline jumped within the title.
     pub fn jumped(a: *Access, pl: *const xpl.Playlist, title: *const xpl.Title, first_play: bool, t: u64) void {
-        vlc.vlc_mutex_lock(&a.lock);
-        defer vlc.vlc_mutex_unlock(&a.lock);
+        a.lock.lock();
+        defer a.lock.unlock();
         a.collector.reset();
         a.updateLocked(pl, title, first_play, t, true);
     }
 
     /// The title time on screen moved on.
     pub fn update(a: *Access, pl: *const xpl.Playlist, title: *const xpl.Title, first_play: bool, t: u64, jump: bool) void {
-        vlc.vlc_mutex_lock(&a.lock);
-        defer vlc.vlc_mutex_unlock(&a.lock);
+        a.lock.lock();
+        defer a.lock.unlock();
         a.updateLocked(pl, title, first_play, t, jump);
     }
 
@@ -320,10 +298,10 @@ pub const Access = struct {
 
     /// A sector read from the P-EVOB: Advanced packs are collected into archives for the File Cache.
     pub fn sector(a: *Access, s: []const u8) void {
-        vlc.vlc_mutex_lock(&a.lock);
-        defer vlc.vlc_mutex_unlock(&a.lock);
+        a.lock.lock();
+        defer a.lock.unlock();
         const file = (a.collector.feed(s) catch null) orelse return;
-        log(a.obj, vlc.VLC_MSG_DBG, @src(), "Advanced stream: %.*s complete (id %u, %u bytes)", .{
+        log(a.obj, sys.MSG_DBG, @src(), "Advanced stream: %.*s complete (id %u, %u bytes)", .{
             @as(c_int, @intCast(file.name.len)), file.name.ptr, @as(c_uint, file.id), @as(c_uint, @intCast(file.data.len)),
         });
         a.res.pushed(file, a.source());
@@ -348,11 +326,11 @@ pub const Access = struct {
     fn checkManifest(a: *Access, src: []const u8, kind: [*:0]const u8) void {
         var b: [1024]u8 = undefined;
         const bytes = a.res.lookup(src) orelse {
-            log(a.obj, vlc.VLC_MSG_WARN, @src(), "%s %s: manifest not in the File Cache", .{ kind, z(&b, src) });
+            log(a.obj, sys.MSG_WARN, @src(), "%s %s: manifest not in the File Cache", .{ kind, z(&b, src) });
             return;
         };
         var m = manifest.parse(gpa, bytes, src) catch |err| {
-            log(a.obj, vlc.VLC_MSG_WARN, @src(), "%s %s: bad manifest (%s)", .{ kind, z(&b, src), @errorName(err).ptr });
+            log(a.obj, sys.MSG_WARN, @src(), "%s %s: bad manifest (%s)", .{ kind, z(&b, src), @errorName(err).ptr });
             return;
         };
         defer m.deinit();
@@ -360,10 +338,10 @@ pub const Access = struct {
         for (m.scripts) |s| missing += a.expect(s);
         if (m.markup) |s| missing += a.expect(s);
         for (m.resources) |s| if (a.res.cache.find(s) == null or !a.res.cache.find(s).?.loaded()) {
-            log(a.obj, vlc.VLC_MSG_WARN, @src(), "  resource %s not loaded", .{z(&b, s)});
+            log(a.obj, sys.MSG_WARN, @src(), "  resource %s not loaded", .{z(&b, s)});
             missing += 1;
         };
-        log(a.obj, vlc.VLC_MSG_DBG, @src(), "%s %s: %u scripts, %s markup, %u resources, %u missing", .{
+        log(a.obj, sys.MSG_DBG, @src(), "%s %s: %u scripts, %s markup, %u resources, %u missing", .{
             kind,                                   z(&b, src),
             @as(c_uint, @intCast(m.scripts.len)),   if (m.markup != null) "a".ptr else "no".ptr,
             @as(c_uint, @intCast(m.resources.len)), missing,
@@ -373,7 +351,7 @@ pub const Access = struct {
     fn expect(a: *Access, u: []const u8) u32 {
         if (a.res.lookup(u) != null) return 0;
         var b: [1024]u8 = undefined;
-        log(a.obj, vlc.VLC_MSG_WARN, @src(), "  %s not in the File Cache", .{z(&b, u)});
+        log(a.obj, sys.MSG_WARN, @src(), "  %s not in the File Cache", .{z(&b, u)});
         return 1;
     }
 };

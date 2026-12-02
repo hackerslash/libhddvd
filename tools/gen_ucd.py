@@ -3,7 +3,7 @@
 Bidi_Mirroring_Glyph, Bidi_Paired_Bracket(_Type), Vertical_Orientation), from the Unicode Character Database
 tables that ship with macOS's Perl (lib/unicore/To/*.pl).
 
-    python3 tools/gen_ucd.py [/System/Library/Perl/5.34/unicore] > src/adv/markup/ucd.zig   (from vlc-hddvd/)
+    python3 tools/gen_ucd.py [/System/Library/Perl/5.34/unicore] > src/adv/markup/ucd.zig  
 """
 import glob
 import re

@@ -1,53 +1,22 @@
-//! Builds libhddvd_plugin.{dylib,dll,so}, a VLC 3.0 plugin.
+//! Builds libhddvd (hddvd.dll, libhddvd.{dylib,so}): HD DVD playback, menus included, for any player.
 //!
-//!   zig build                                   # native (macOS arm64 here)
+//!   zig build                                   # native: lib/, include/hddvd.h, lib/pkgconfig/libhddvd.pc
 //!   zig build -Dtarget=x86_64-windows-gnu       # Windows x64 DLL
 //!   zig build -Dtarget=x86_64-macos             # Intel Mac
-//!   zig build -Dvlc-sdk=/usr                    # Linux, with the distribution's libvlccore-dev
-//!                                               # (and libasound2-dev; -Dalsa-include for a cross build)
+//!   zig build test                              # unit tests
 //!
-//! Plugin headers come from the VLC Windows SDK (they are platform-neutral C), or from libvlccore-dev on Linux.
-//! libvlccore comes from the SDK's import library on Windows, from VLC.app on macOS and from the system on Linux
-//! (-Dvlc-lib overrides all three).
+//! Linux needs libasound2-dev (-Dalsa-include for a cross build).
 
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
-    // ReleaseSafe by default: a Debug plugin is too slow to composite and mix Advanced Content in real time.
+    // ReleaseSafe by default: a Debug build is too slow to composite and mix Advanced Content in real time.
     const optimize = b.option(std.builtin.OptimizeMode, "optimize", "Optimization mode: debug, safe, fast or small (default: safe)") orelse .safe;
     // Release builds carry no debug info (it holds the build machine's paths); -Dstrip=false keeps it, for profiling.
     const strip = b.option(bool, "strip", "Strip debug info (default: unless -Doptimize=debug)") orelse (optimize != .debug);
 
-    const vlc_sdk = b.option([]const u8, "vlc-sdk", "VLC SDK dir (with include/vlc/plugins)") orelse
-        "../vlc-sdk/vlc-3.0.24/sdk";
-    const vlc_app = b.option([]const u8, "vlc-app", "VLC.app (macOS libvlccore)") orelse
-        "/Applications/VLC.app";
-    const vlc_lib = b.option([]const u8, "vlc-lib", "Folder with libvlccore (default: from vlc-sdk, vlc-app or the system)");
     const alsa_include = b.option([]const u8, "alsa-include", "Linux: folder holding alsa/asoundlib.h (default: the system's)");
-
-    const vlc_include: std.Build.LazyPath = .{ .cwd_relative = b.fmt("{s}/include/vlc/plugins", .{vlc_sdk}) };
-    // What `pkg-config --cflags vlc-plugin` gives, plus MODULE_STRING (out-of-tree builds must set it).
-    const defines = [_][2][]const u8{
-        .{ "__PLUGIN__", "1" },
-        .{ "MODULE_STRING", "\"hddvd\"" },
-        .{ "_FILE_OFFSET_BITS", "64" },
-        .{ "_REENTRANT", "1" },
-        .{ "_THREAD_SAFE", "1" },
-    };
-    var common_flags: [defines.len + 1][]const u8 = undefined;
-    common_flags[0] = "-std=gnu11";
-    for (defines, 1..) |d, i| common_flags[i] = b.fmt("-D{s}={s}", .{ d[0], d[1] });
-
-    // VLC plugin API for Zig: src/vlc.h through translate-c, imported as @import("vlc").
-    const vlc_c = b.addTranslateC(.{
-        .root_source_file = b.path("src/vlc.h"),
-        .target = target,
-        .optimize = optimize,
-    });
-    vlc_c.addIncludePath(b.path("src"));
-    vlc_c.addIncludePath(vlc_include);
-    for (defines) |d| vlc_c.defineCMacro(d[0], d[1]);
 
     // stb_image and stb_truetype (build.zig.zon), for images and fonts: @import("stb"), plus src/stb.c.
     const stb_dir = b.dependency("stb", .{}).path("");
@@ -61,49 +30,7 @@ pub fn build(b: *std.Build) void {
     // QuickJS-ng (build.zig.zon) for HDi scripts, patched for the HD DVD script profile: @import("quickjs").
     const qjs = QuickJs.init(b);
 
-    const mod = b.createModule(.{
-        .root_source_file = b.path("src/hddvd.zig"),
-        .target = target,
-        .optimize = optimize,
-        .strip = strip,
-        .link_libc = true,
-        .link_libcpp = true, // RtAudio
-        .imports = &.{
-            .{ .name = "vlc", .module = vlc_c.createModule() },
-            .{ .name = "stb", .module = stb_c.createModule() },
-            .{ .name = "quickjs", .module = qjs.translate(target, optimize) },
-        },
-    });
-    addStb(b, mod, stb_dir);
-    qjs.addTo(mod, target, false);
-    addRtAudio(b, mod, target, alsa_include);
-
-    mod.addIncludePath(b.path("src"));
-    mod.addIncludePath(vlc_include);
-    mod.addCSourceFiles(.{ .files = &.{ "src/module.c", "src/nav_glue.c", "src/spu_glue.c", "src/codec_glue.c", "src/crt.c" }, .flags = &common_flags });
-
-    switch (target.result.os.tag) {
-        .windows => {
-            mod.addObjectFile(.{ .cwd_relative = b.fmt("{s}/libvlccore.lib", .{vlc_lib orelse b.fmt("{s}/lib", .{vlc_sdk})}) });
-            mod.linkSystemLibrary("ws2_32", .{});
-        },
-        else => {
-            const dir = vlc_lib orelse if (target.result.os.tag == .macos) b.fmt("{s}/Contents/MacOS/lib", .{vlc_app}) else null;
-            if (dir) |d| mod.addLibraryPath(.{ .cwd_relative = d });
-            mod.linkSystemLibrary("vlccore", .{});
-        },
-    }
-
-    const lib = b.addLibrary(.{
-        // VLC only loads lib*_plugin.{dll,dylib,so}; Zig adds the "lib" prefix itself except on Windows.
-        .name = if (target.result.os.tag == .windows) "libhddvd_plugin" else "hddvd_plugin",
-        .linkage = .dynamic,
-        .root_module = mod,
-    });
-    b.installArtifact(lib);
-
-    // `zig build test`: unit tests of the modules that do not depend on VLC, built for and run on the host
-    // whatever -Dtarget is. Test code is only compiled here, never into the plugin.
+    // `zig build test`: the unit tests, built for and run on the host whatever -Dtarget is.
     const stb_host = b.addTranslateC(.{
         .root_source_file = b.path("src/stb.h"),
         .target = b.graph.host,
@@ -114,7 +41,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/tests.zig"),
         .target = b.graph.host,
         .optimize = optimize,
-        .link_libc = true, // spu.zig allocates with std.heap.c_allocator, like the plugin
+        .link_libc = true, // spu.zig allocates with std.heap.c_allocator, like the library
         .imports = &.{
             .{ .name = "stb", .module = stb_host.createModule() },
             .{ .name = "quickjs", .module = qjs.translate(b.graph.host, optimize) },
@@ -125,6 +52,65 @@ pub fn build(b: *std.Build) void {
     const filter = b.option([]const u8, "test-filter", "Run only the tests whose name contains this");
     const tests = b.addTest(.{ .root_module = test_mod, .filters = if (filter) |f| b.dupeStrings(&.{f}) else &.{} });
     b.step("test", "Run the unit tests").dependOn(&b.addRunArtifact(tests).step);
+
+    // `zig build lib` (the shared library, src/capi.zig, with its header and pkg-config file), `zig build render`
+    // (tools/render.zig).
+    const core = coreModule(b, "src/lib.zig", target, optimize, stb_c, stb_dir, qjs, alsa_include);
+    const capi = b.addLibrary(.{
+        .name = "hddvd",
+        .linkage = .dynamic,
+        .version = .{ .major = 0, .minor = 1, .patch = 0 },
+        .root_module = coreModule(b, "src/capi.zig", target, optimize, stb_c, stb_dir, qjs, alsa_include),
+    });
+    capi.root_module.strip = strip;
+    const lib_step = b.step("lib", "Build libhddvd, its header and pkg-config file");
+    lib_step.dependOn(&b.addInstallArtifact(capi, .{}).step);
+    lib_step.dependOn(&b.addInstallHeaderFile(b.path("include/hddvd.h"), "hddvd.h").step);
+    const pc = b.addWriteFiles().add("libhddvd.pc",
+        \\prefix=${pcfiledir}/../..
+        \\libdir=${prefix}/lib
+        \\includedir=${prefix}/include
+        \\
+        \\Name: libhddvd
+        \\Description: HD DVD playback, menus included
+        \\Version: 0.1.0
+        \\Libs: -L${libdir} -lhddvd
+        \\Cflags: -I${includedir}
+        \\
+    );
+    lib_step.dependOn(&b.addInstallFile(pc, "lib/pkgconfig/libhddvd.pc").step);
+    b.getInstallStep().dependOn(lib_step);
+    const render = b.addExecutable(.{
+        .name = "hddvd-render",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/render.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "hddvd", .module = core }},
+        }),
+    });
+    const render_step = b.step("render", "Build tools/render.zig");
+    render_step.dependOn(&b.addInstallArtifact(render, .{}).step);
+}
+
+fn coreModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, stb_c: *std.Build.Step.TranslateC, stb_dir: std.Build.LazyPath, qjs: QuickJs, alsa_include: ?[]const u8) *std.Build.Module {
+    const m = b.createModule(.{
+        .root_source_file = b.path(root),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .link_libcpp = true,
+        .imports = &.{
+            .{ .name = "stb", .module = stb_c.createModule() },
+            .{ .name = "quickjs", .module = qjs.translate(target, optimize) },
+        },
+    });
+    addStb(b, m, stb_dir);
+    qjs.addTo(m, target, false);
+    addRtAudio(b, m, target, alsa_include);
+    m.addIncludePath(b.path("src"));
+    m.addCSourceFiles(.{ .files = &.{"src/crt.c"}, .flags = &.{"-std=gnu11"} });
+    return m;
 }
 
 fn addStb(b: *std.Build, m: *std.Build.Module, stb_dir: std.Build.LazyPath) void {

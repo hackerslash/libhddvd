@@ -8,19 +8,13 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const vlc = @import("vlc");
+const sys = @import("sys.zig");
 const vfs = @import("vfs.zig");
 const aacs = @import("aacs.zig");
 
 const gpa = std.heap.c_allocator;
 
-extern fn hddvd_inherit_string(obj: *vlc.vlc_object_t, name: [*:0]const u8) ?[*:0]u8;
-extern fn hddvd_free(p: ?*anyopaque) void;
-extern fn hddvd_dialog_error(obj: *vlc.vlc_object_t, title: [*:0]const u8, text: [*:0]const u8) void;
-
-fn log(obj: *vlc.vlc_object_t, prio: c_int, src: std.builtin.SourceLocation, comptime fmt: [*:0]const u8, args: anytype) void {
-    @call(.auto, vlc.vlc_Log, .{ obj, prio, "hddvd", src.file, @as(c_uint, src.line), src.fn_name, fmt } ++ args);
-}
+const log = sys.log;
 
 /// Where the README explains how to play encrypted discs.
 const help_url = "https://github.com/chubiduwa/vlc-hddvd#encrypted-discs";
@@ -47,7 +41,7 @@ pub const Result = union(enum) {
 };
 
 /// Probes the disc (read as stored: call it before `setKeys`).
-pub fn load(obj: *vlc.vlc_object_t, fs: *vfs.Fs) Result {
+pub fn load(obj: *const sys.Ctx, fs: *vfs.Fs) Result {
     const dir = findDir(fs) orelse return .none;
     defer gpa.free(dir);
 
@@ -60,7 +54,7 @@ pub fn load(obj: *vlc.vlc_object_t, fs: *vfs.Fs) Result {
         else => null,
     };
     defer if (text) |t| gpa.free(t);
-    if (text) |t| log(obj, vlc.VLC_MSG_DBG, @src(), "AACS: the key database has %u disc entries", .{@as(c_uint, @intCast(aacs.countDb(t)))});
+    if (text) |t| log(obj, sys.MSG_DBG, @src(), "AACS: the key database has %u disc entries", .{@as(c_uint, @intCast(aacs.countDb(t)))});
 
     var keys: aacs.Keys = .{};
     var missing: ?Missing = switch (db) {
@@ -90,13 +84,13 @@ pub fn load(obj: *vlc.vlc_object_t, fs: *vfs.Fs) Result {
     }
 
     if (keys.n > 0) {
-        log(obj, vlc.VLC_MSG_INFO, @src(), "AACS: %u title key file(s) known", .{@as(c_uint, @intCast(keys.n))});
+        log(obj, sys.MSG_INFO, @src(), "AACS: %u title key file(s) known", .{@as(c_uint, @intCast(keys.n))});
         const k = gpa.create(aacs.Keys) catch return .{ .missing = .no_keydb };
         k.* = keys;
         return .{ .keys = k };
     }
     if (!contentEncrypted(fs)) {
-        log(obj, vlc.VLC_MSG_DBG, @src(), "AACS: the content is not encrypted (a decrypted copy)", .{});
+        log(obj, sys.MSG_DBG, @src(), "AACS: the content is not encrypted (a decrypted copy)", .{});
         return .none;
     }
     return .{ .missing = missing orelse .no_keydb };
@@ -154,21 +148,21 @@ fn contentEncrypted(fs: *vfs.Fs) bool {
 }
 
 /// Tells the user why an encrypted disc cannot play (a VLC error dialog, and the log).
-pub fn report(obj: *vlc.vlc_object_t, why: Missing) void {
+pub fn report(obj: *const sys.Ctx, why: Missing) void {
     var buf: [1024]u8 = undefined;
     var hex: [40]u8 = undefined;
     const text = switch (why) {
         .no_keydb => std.fmt.bufPrintSentinel(&buf,
             \\This HD DVD is encrypted (AACS). Playing it needs a key database, KEYDB.cfg, with the disc's key, and none was found.
             \\
-            \\Put KEYDB.cfg in {s}, or set its path in Preferences (All > Input / Codecs > Access modules > HD DVD).
+            \\Put KEYDB.cfg in {s}, or set its path in the player's settings.
             \\
             \\See {s}
         , .{ default_hint, help_url }, 0),
         .unreadable_keydb => std.fmt.bufPrintSentinel(&buf,
-            \\This HD DVD is encrypted (AACS). Playing it needs a key database, KEYDB.cfg, with the disc's key, and the one set in Preferences cannot be read.
+            \\This HD DVD is encrypted (AACS). Playing it needs a key database, KEYDB.cfg, with the disc's key, and the one set in the settings cannot be read.
             \\
-            \\Check its path (All > Input / Codecs > Access modules > HD DVD).
+            \\Check its path.
             \\
             \\See {s}
         , .{help_url}, 0),
@@ -187,8 +181,7 @@ pub fn report(obj: *vlc.vlc_object_t, why: Missing) void {
             \\See {s}
         , .{ idHex(&hex, &id), help_url }, 0),
     } catch return;
-    log(obj, vlc.VLC_MSG_ERR, @src(), "%s", .{text.ptr});
-    hddvd_dialog_error(obj, "Encrypted HD DVD", text.ptr);
+    log(obj, sys.MSG_ERR, @src(), "%s", .{text.ptr});
 }
 
 fn idHex(buf: *[40]u8, id: *const [20]u8) []const u8 {
@@ -226,14 +219,13 @@ const DbText = union(enum) { text: []u8, none, unreadable };
 
 /// The KEYDB.cfg text (owned): --hddvd-keydb=<file> if set, else the first of libaacs's locations that
 /// exists.
-fn loadDbText(obj: *vlc.vlc_object_t) DbText {
-    if (hddvd_inherit_string(obj, "hddvd-keydb")) |s| {
-        defer hddvd_free(s);
-        if (readPath(std.mem.span(s))) |t| {
-            log(obj, vlc.VLC_MSG_DBG, @src(), "AACS: key database %s", .{s});
+fn loadDbText(obj: *const sys.Ctx) DbText {
+    if (obj.keydb) |s| {
+        if (readPath(s)) |t| {
+            log(obj, sys.MSG_DBG, @src(), "AACS: key database %.*s", .{ @as(c_int, @intCast(s.len)), s.ptr });
             return .{ .text = t };
         }
-        log(obj, vlc.VLC_MSG_ERR, @src(), "AACS: cannot read the key database %s", .{s});
+        log(obj, sys.MSG_ERR, @src(), "AACS: cannot read the key database %.*s", .{ @as(c_int, @intCast(s.len)), s.ptr });
         return .unreadable;
     }
     for (default_paths) |d| {
@@ -242,11 +234,11 @@ fn loadDbText(obj: *vlc.vlc_object_t) DbText {
         const path = std.fmt.allocPrintSentinel(gpa, "{s}{s}", .{ base, d.rel }, 0) catch return .none;
         defer gpa.free(path);
         if (readPath(path)) |t| {
-            log(obj, vlc.VLC_MSG_DBG, @src(), "AACS: key database %s", .{path.ptr});
+            log(obj, sys.MSG_DBG, @src(), "AACS: key database %s", .{path.ptr});
             return .{ .text = t };
         }
     }
-    log(obj, vlc.VLC_MSG_DBG, @src(), "AACS: no key database", .{});
+    log(obj, sys.MSG_DBG, @src(), "AACS: no key database", .{});
     return .none;
 }
 

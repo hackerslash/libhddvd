@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes synthetic HD DVD discs, as folders, for testing the plugin in VLC.
+"""Makes synthetic HD DVD discs, as folders, for testing.
 
     tools/make_test_disc.py OUT [--chapters N] [--chapter-seconds S] [--intro-seconds S] [--only KIND]
 
