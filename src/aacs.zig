@@ -133,11 +133,11 @@ pub fn hexId(s: []const u8) ?[20]u8 {
 }
 
 fn parseDbLine(line_in: []const u8) ?DbEntry {
-    const line = std.mem.trim(u8, line_in, " \t\r");
+    const line = std.mem.trim(u8, line_in[0 .. std.mem.indexOfScalar(u8, line_in, ';') orelse line_in.len], " \t\r");
     if (line.len == 0 or line[0] == '#') return null;
 
     const eq = std.mem.indexOfScalar(u8, line, '=') orelse return null;
-    const id = hexId(std.mem.trim(u8, line[0..eq], " \t")) orelse return null;
+    const id = hexId(unhex(std.mem.trim(u8, line[0..eq], " \t"))) orelse return null;
 
     // Fragments come in type/value pairs after the title ("V"/VUK, "D"/date, "T"/title key, …).
     var tok = std.mem.splitScalar(u8, line[eq + 1 ..], '|');
@@ -146,9 +146,13 @@ fn parseDbLine(line_in: []const u8) ?DbEntry {
         const ty = std.mem.trim(u8, tok.next() orelse return null, " \t");
         const v = std.mem.trim(u8, tok.next() orelse return null, " \t");
         if (std.mem.eql(u8, ty, "V")) {
-            if (hexKey(v)) |vuk| return .{ .id = id, .vuk = vuk };
+            if (hexKey(unhex(v))) |vuk| return .{ .id = id, .vuk = vuk };
         }
     }
+}
+
+fn unhex(s: []const u8) []const u8 {
+    return if (std.ascii.startsWithIgnoreCase(s, "0x")) s[2..] else s;
 }
 
 // ---- Title key file (VTKF*.AACS) ---------------------------------------------------------------------------
@@ -690,8 +694,15 @@ test "KEYDB.cfg" {
         \\CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC = Movie 4: no vuk yet    | D | 2007-04-11
         \\D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5 | not an entry
         \\D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5 = Movie 5: bad hex | V | 123456781234567812345678123456GG
+        \\; FindVUK's layout: 0x prefixes, M/I/U fields and a comment
+        \\0xABABABABABABABABABABABABABABABABABABABAB = Movie 6 (Movie 6) | D | 2008-01-01 | M | 0x00000000000000000000000000000000 | I | 0x00000000000000000000000000000000 | V | 0x99998888777766665555444433332222 ; MKBv3 (HDDVD)
     ;
-    try testing.expectEqual(@as(usize, 4), countDb(text));
+    try testing.expectEqual(@as(usize, 5), countDb(text));
+    try testing.expectEqualSlices(
+        u8,
+        &hexKey("99998888777766665555444433332222").?,
+        &findVuk(text, hexId("ABABABABABABABABABABABABABABABABABABABAB").?).?,
+    );
     try testing.expectEqualSlices(
         u8,
         &hexKey("31415926535897932384626433832795").?,
