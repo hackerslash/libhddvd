@@ -1,90 +1,49 @@
 # libhddvd
 
-[![libhddvd](https://github.com/hackerslash/libhddvd/actions/workflows/lib.yml/badge.svg)](https://github.com/hackerslash/libhddvd/actions/workflows/lib.yml)
+[![build](https://github.com/hackerslash/libhddvd/actions/workflows/lib.yml/badge.svg)](https://github.com/hackerslash/libhddvd/actions/workflows/lib.yml)
+[![release](https://img.shields.io/github/v/release/hackerslash/libhddvd)](https://github.com/hackerslash/libhddvd/releases/latest)
+[![license](https://img.shields.io/badge/license-LGPL--2.1-blue)](LICENSE)
 
-A C library that plays HD DVDs, menus included, in any media player: what libbluray is to Blu-ray and libdvdnav
-to DVD. It has no player dependency; [isoplay](https://github.com/hackerslash/isoplay) uses it with mpv.
+Plays HD DVDs, menus included, in any media player: what libbluray is to Blu-ray. A C library with no player
+dependency; [isoplay](https://github.com/hackerslash/isoplay) uses it with mpv.
 
 ## What it plays
 
-- **Advanced Content (HDi)**, the interactive menus of most studio discs: the playlist and Title Timeline,
-  markup, scripts, animations, menu sounds, games, picture-in-picture and commentary audio, and what discs save
-  (kept between sessions).
-- **Standard Content**, the DVD-style discs: navigation commands, button menus, stills, angle blocks and
-  sub-picture subtitles.
-- **Encrypted (AACS) discs**, with the disc's key in a `KEYDB.cfg`.
-- From an `.iso`, a disc folder, or any image the host reads through a callback (over the network, say).
+- **HDi (Advanced Content)** menus, scripts, animations, sounds and games, picture-in-picture and commentary,
+  with what discs save kept between sessions
+- **Standard Content** menus, stills, angles and subtitles
+- **AACS-encrypted discs**, given the disc's key in a `KEYDB.cfg`
+- from an `.iso`, a disc folder, or any image read through a callback
 
-The host's player gets byte ranges of the disc's EVOB files (MPEG-2 program streams FFmpeg decodes) and a
-graphics plane with the menus and subtitles to put over the video. Track menus, trick play (fast forward, slow
-motion, frame steps) and angles go through the same API.
+The host plays the byte ranges it is given (MPEG-2 program streams, which FFmpeg decodes) and draws the graphics
+plane the library renders over the video.
 
 ## Use
 
 ```c
-#include <hddvd.h>
-
-hddvd_options_t o = {.path = "disc.iso"};
-hddvd_t *h = hddvd_open(&o);
+hddvd_t *h = hddvd_open(&(hddvd_options_t){.path = "disc.iso"});
 for (;;) {
-    hddvd_step(h);                      /* run the disc; then again after hddvd_next_due() µs */
-    hddvd_out_t out;
-    while (hddvd_take(h, &out)) {       /* what to play, select, pause, lay out */
-        if (out.kind == HDDVD_OUT_PLAY) { /* play bytes [out.start, out.end) of HVDVD_TS/<out.evob> */ }
-    }
-    hddvd_render(h, plane, stride);     /* the menus and subtitles, premultiplied BGRA over the video */
-    hddvd_set_pts(h, player_pts_90khz); /* where the player is */
+    hddvd_step(h);
+    for (hddvd_out_t out; hddvd_take(h, &out);) { /* play a range, pause, pick a track... */ }
+    hddvd_render(h, plane, stride);     /* menus and subtitles, BGRA */
+    hddvd_set_pts(h, player_pts_90khz);
 }
 ```
 
-The whole API is in [`include/hddvd.h`](include/hddvd.h): keys (`hddvd_key`, Annex V codes) and the mouse
-(`hddvd_mouse`), disc files (`hddvd_file_*`, decrypted as they are read), and the track menu (`hddvd_tracks`,
-`hddvd_select`). [`examples/play.c`](examples/play.c) is a complete program.
+The API is [`include/hddvd.h`](include/hddvd.h); [`examples/play.c`](examples/play.c) is a complete program.
+Prebuilt libraries for macOS, Windows and Linux are on the [releases](https://github.com/hackerslash/libhddvd/releases)
+page. To build, with [Zig](https://ziglang.org) 0.17: `zig build` (`zig build test` for the tests; Linux also needs `libasound2-dev`).
 
-## Build
-
-With [Zig](https://ziglang.org) 0.17 (Linux also needs `libasound2-dev`):
-
-```sh
-zig build                                   # zig-out/lib, zig-out/include/hddvd.h, zig-out/lib/pkgconfig
-zig build -Dtarget=x86_64-windows-gnu       # hddvd.dll
-zig build test                              # unit tests
-zig build render                            # hddvd-render: plays a disc headless, saves the menus as images
-python3 tools/make_test_disc.py OUT         # small Standard and Advanced Content test discs (needs ffmpeg)
-```
-
-Builds for macOS, Windows and Linux are attached to each [release](https://github.com/hackerslash/libhddvd/releases).
-
-## Notes
-
-- **Keys**: `KEYDB.cfg` in the libaacs format, at `hddvd_options_t.keydb` or where libaacs looks
-  (`~/.config/aacs/`, `~/Library/Preferences/aacs/` on macOS, `%APPDATA%\aacs\` on Windows). When the key is
-  missing, `hddvd_open` fails and the log names the disc ID.
-- **Saved data** goes to `storage.bin` under `~/Library/Application Support/libhddvd/`, `%APPDATA%\libhddvd\` or
-  `$XDG_DATA_HOME/libhddvd/`; `HDDVD_STORAGE` names another file.
-- **Trust**: Advanced Content is untrusted by default (no network, no script diagnostics); set `trust_content`
-  only for content you trust. Disc signatures are not verified.
-- `HDDVD_TRACE=1` logs every exception a disc's scripts throw.
+Keys are read from `KEYDB.cfg` where libaacs looks (`~/.config/aacs/`, `~/Library/Preferences/aacs/`,
+`%APPDATA%\aacs\`) or from `hddvd_options_t.keydb`; without one, `hddvd_open` fails and logs the disc ID.
 
 ## Not supported
 
-- Network features (U-Control online content, streamed video, cookies): scripts see an offline player.
-- Advanced Subtitles (the HDi text format; sub-picture subtitles play), reverse trick play, video capture and
-  image scaling, markup audio objects, full Restricted Mode, secondary video started by script or with
-  `sync="none"`, timed layout transitions and the sub video's luma key, and Standard Content started from HDi.
-- Standard Content: interleaved (seamless) angle blocks play all angles mixed; karaoke, parental management.
-- AACS without a key database (drive or device keys), segment keys, recordable discs.
-
-Built from the HD DVD specification at [amp64/hddvd-docs](https://github.com/amp64/hddvd-docs); where discs
-rely on players that behave differently, the library follows the discs
-([details](docs/spec-differences.md)).
+Network features (U-Control online content), Advanced Subtitles, reverse trick play, interleaved angle blocks
+and a few rarer HDi features; see [docs/spec-differences.md](docs/spec-differences.md) for where the library
+departs from the [specification](https://github.com/amp64/hddvd-docs).
 
 ## Credits
 
-Thanks to the authors of [vlc-hddvd](https://github.com/chubiduwa/vlc-hddvd), whose HD DVD code libhddvd
-includes. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) has the licenses of the code in the binaries
-(QuickJS-ng, RtAudio, stb).
-
-## License
-
-LGPL 2.1 or later.
+Builds on [vlc-hddvd](https://github.com/chubiduwa/vlc-hddvd); third-party licenses are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). libhddvd is LGPL 2.1 or later.
