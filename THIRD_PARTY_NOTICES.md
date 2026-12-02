@@ -1,10 +1,8 @@
 # Third-party notices
 
-libhddvd is LGPL-2.1-or-later (LICENSE). It is derived from vlc-hddvd
-(https://github.com/chubiduwa/vlc-hddvd, LGPL-2.1-or-later), whose authors hold the copyright in the
-code taken from it; see the git history for who changed what, and when. Since December 2026 it has been
-modified into a player-independent library: the VLC plugin was removed and a C API, a headless renderer and
-new playback glue were added.
+libhddvd is LGPL-2.1-or-later (LICENSE). Credit to the authors of vlc-hddvd
+(https://github.com/chubiduwa/vlc-hddvd, LGPL-2.1-or-later), whose HD DVD code it includes; the git history
+records every change and its date.
 
 The library's binaries also contain the following code, under these licenses.
 

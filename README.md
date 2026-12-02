@@ -131,9 +131,9 @@ the discs:
 
 ## Credits
 
-libhddvd grew out of [vlc-hddvd](https://github.com/chubiduwa/vlc-hddvd), an HD DVD plugin for VLC; its HD DVD
-engine is the core of this library. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) says what changed, and
-gives the licenses of the code the binaries include (QuickJS-ng, RtAudio, stb).
+Thanks to the authors of [vlc-hddvd](https://github.com/chubiduwa/vlc-hddvd), whose HD DVD code libhddvd
+includes. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) has the licenses of the code in the binaries
+(QuickJS-ng, RtAudio, stb).
 
 ## License
 
