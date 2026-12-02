@@ -766,6 +766,10 @@ pub const Apps = struct {
             e.user_subtitle = null;
             player_api.userSubtitle(w, t);
         }
+        if (e.user_audio) |t| {
+            e.user_audio = null;
+            player_api.userAudio(w, t);
+        }
         if (e.effect_done != s.effect_done) {
             s.effect_done = e.effect_done;
             player_api.effectFinished(w, e.effect_done);

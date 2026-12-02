@@ -318,6 +318,17 @@ pub const Standard = struct {
         if (ms > 0) s.seek(ms);
     }
 
+    /// The host's track menu: SPRM1/2 as the title's audio and sub-picture keys set them; 0 turns subtitles off.
+    pub fn selectStream(s: *Standard, subtitle: bool, stream: u8) void {
+        if (s.vm.domain != .tt) return;
+        if (!subtitle) {
+            if (stream > 0) s.vm.sprm[1] = stream - 1;
+        } else if (stream == 0) {
+            s.vm.sprm[2] &= ~@as(u16, 0x40);
+        } else s.vm.sprm[2] = 0x40 | @as(u16, stream - 1);
+        s.tracks();
+    }
+
     pub fn post(s: *Standard, ev: engine.Event) void {
         switch (ev) {
             .key_down => |k| s.key(k),

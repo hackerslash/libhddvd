@@ -112,6 +112,12 @@ pub const Disc = union(enum) {
         }
     }
 
+    pub fn selectStream(d: Disc, subtitle: bool, stream: u8) void {
+        switch (d) {
+            inline else => |s| s.selectStream(subtitle, stream),
+        }
+    }
+
     pub fn chapterBegin(d: Disc, n: usize) ?u64 {
         return switch (d) {
             inline else => |s| s.chapterBegin(n),

@@ -40,6 +40,8 @@ pub const Event = union(enum) {
     resource_not_found: []u8,
     /// A subtitle track chosen in the player's own menu (VLC's), by track number; null: subtitles off.
     user_subtitle: ?u8,
+    /// An audio track chosen in the player's own menu, by track number.
+    user_audio: u8,
 };
 
 /// From the engine to the demux.
@@ -165,6 +167,7 @@ pub const Engine = struct {
     missing: std.ArrayList([]u8) = .empty,
     /// A subtitle choice from the player's menu not yet handled by the scene (the outer optional: none pending).
     user_subtitle: ??u8 = null,
+    user_audio: ?u8 = null,
     title_serial: u32 = 0,
     /// How many jumps within the title (the Title Timeline moved).
     jump_serial: u32 = 0,
@@ -298,6 +301,7 @@ pub const Engine = struct {
             .mouse_move, .mouse_down, .mouse_up, .key_down, .key_up => {},
             .resource_not_found => |u| e.missing.append(e.gpa, u) catch e.gpa.free(u),
             .user_subtitle => |t| e.user_subtitle = t,
+            .user_audio => |t| e.user_audio = t,
         }
     }
 

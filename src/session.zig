@@ -543,6 +543,24 @@ pub const Session = struct {
         s.eng.post(ev) catch {};
     }
 
+    /// The host's track menu: an audio or subtitle stream as `trackList` numbers it, 0 for subtitles off.
+    pub fn selectStream(s: *Session, subtitle: bool, stream: u8) void {
+        const span = s.span orelse return;
+        if (!subtitle) {
+            for (span.clip.audio) |a| if (a.stream == stream)
+                return if (s.has_apps) s.post(.{ .user_audio = a.track }) else s.emit(.{ .audio_stream = stream });
+            return;
+        }
+        const track: ?u8 = if (stream == 0) null else for (span.clip.subtitle) |st| {
+            if (s.subtitleStream(st.track) == stream) break st.track;
+        } else return;
+        if (s.has_apps) return s.post(.{ .user_subtitle = track });
+        // no applications to run Algorithm A1: the choice plays as made
+        s.sub_visible = track != null;
+        if (track) |t| s.sub_track = t;
+        s.emitSubtitle();
+    }
+
     // ---- the engine -----------------------------------------------------------------------------------------
 
     /// Runs the engine up to now; true if the graphics plane changed (call `render`).
@@ -707,12 +725,14 @@ pub const Session = struct {
         for (span.clip.audio) |a| {
             if (n == out.len) break;
             const nav = navTrack(title.audio_nav, a.track);
+            if (nav) |v| if (!v.selectable) continue;
             out[n] = .{ .subtitle = false, .stream = a.stream, .lang = Track.langOf(if (nav) |v| v.langcode else ""), .description = if (nav != null and nav.?.description.len > 0) nav.?.description else a.description };
             n += 1;
         }
         for (span.clip.subtitle) |st| {
             if (n == out.len) break;
             const nav = navTrack(title.subtitle_nav, st.track);
+            if (nav) |v| if (!v.selectable or v.forced) continue;
             out[n] = .{ .subtitle = true, .stream = s.subtitleStream(st.track) orelse continue, .lang = Track.langOf(if (nav) |v| v.langcode else ""), .description = if (nav != null and nav.?.description.len > 0) nav.?.description else st.description };
             n += 1;
         }

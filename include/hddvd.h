@@ -126,6 +126,7 @@ void hddvd_set_paused(hddvd_t *h, int on);
 void hddvd_set_volume(hddvd_t *h, float volume, int muted);  /* for menu sounds; 1.0 = 100 % */
 
 /* The user. */
+void hddvd_select(hddvd_t *h, int kind, int stream);  /* HDDVD_OUT_AUDIO/SUBTITLE, a stream from hddvd_tracks; 0: subtitles off */
 void hddvd_key(hddvd_t *h, int vk);             /* Annex V virtual key code */
 void hddvd_mouse(hddvd_t *h, int kind, int x, int y);  /* aperture pixels; kind 0 move, 1 down, 2 up */
 void hddvd_seek(hddvd_t *h, uint64_t frames);

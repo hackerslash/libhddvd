@@ -2348,6 +2348,16 @@ pub fn userSubtitle(w: *World, track: ?u8) void {
     reselect(w, true);
 }
 
+pub fn userAudio(w: *World, n: u8) void {
+    const title = curTitle(w) orelse return;
+    const nav = for (navList(title, .audio)) |x| {
+        if (x.track == n) break x;
+    } else return;
+    if (!isSelectable(w, title, .audio, nav)) return;
+    w.model.tracks.sel_audio = n;
+    reselect(w, true);
+}
+
 /// The next selectable track after the current one (V.10–V.13); `cc`: closed caption tracks (extensions 5–7)
 /// only, else (subtitles) only the others.
 fn cycleTrack(w: *World, kind: Kind, cc: bool) void {
