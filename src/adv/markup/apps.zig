@@ -795,7 +795,7 @@ pub const Apps = struct {
         // The player's own pauses (VLC's pause key) change the play state too.
         if (e.play_state != s.engine_state) {
             s.engine_state = e.play_state;
-            w.model.play_state = if (e.play_state == .paused) player_api.PlayState.pause else player_api.PlayState.play;
+            w.model.play_state = player_api.engineState(w, e.play_state == .paused);
         }
         s.lifecycle(c.title);
         s.last_time = c.title;

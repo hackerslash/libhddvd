@@ -147,6 +147,8 @@ pub const Session = struct {
     paused: bool = false,
     held: bool = false,
     sub_track: ?u8 = null,
+    /// Without applications: the audio track the host chose (null: the clip's first).
+    audio_track: ?u8 = null,
     sub_visible: bool = true,
     main_layout: Layout = .{},
     sub_layout: Layout = .{},
@@ -305,6 +307,7 @@ pub const Session = struct {
         s.paused = false;
         s.held = false;
         s.sub_track = null;
+        s.audio_track = null;
         s.sub_visible = true;
         s.res_tick = 0;
         s.frame = null;
@@ -449,6 +452,18 @@ pub const Session = struct {
             .title = tid,
         } });
         s.emitMix();
+        // Without applications nothing runs Algorithm A1: the chosen track, else the clip's lowest-numbered one
+        if (!s.has_apps) {
+            var pick: ?AudioPick = null;
+            for (span.clip.audio) |a| {
+                if (s.audio_track == a.track) {
+                    pick = .{ .track = a.track, .stream = a.stream };
+                    break;
+                }
+                if (pick == null or a.track < pick.?.track) pick = .{ .track = a.track, .stream = a.stream };
+            }
+            if (pick) |a| s.emit(.{ .audio_stream = a.stream });
+        }
         log(&s.ctx, sys.MSG_DBG, @src(), "clip %.*s: frames %u-%u, sectors %u-%u", .{
             @as(c_int, @intCast(evob.name.len)), evob.name.ptr, @as(c_uint, @intCast(t)), @as(c_uint, @intCast(span.end)),
             @as(c_uint, @intCast(r.first)),      @as(c_uint, @intCast(r.end)),
@@ -551,8 +566,11 @@ pub const Session = struct {
     pub fn selectStream(s: *Session, subtitle: bool, stream: u8) void {
         const span = s.span orelse return;
         if (!subtitle) {
-            for (span.clip.audio) |a| if (a.stream == stream)
-                return if (s.has_apps) s.post(.{ .user_audio = a.track }) else s.emit(.{ .audio_stream = stream });
+            for (span.clip.audio) |a| if (a.stream == stream) {
+                if (s.has_apps) return s.post(.{ .user_audio = a.track });
+                s.audio_track = a.track;
+                return s.emit(.{ .audio_stream = stream });
+            };
             return;
         }
         const track: ?u8 = if (stream == 0) null else for (span.clip.subtitle) |st| {
@@ -715,6 +733,8 @@ pub const Session = struct {
         s.emit(.{ .subtitle_stream = st });
     }
 
+    const AudioPick = struct { track: u8, stream: u8 };
+
     fn audioStream(s: *const Session, track: u8) ?u8 {
         const span = s.span orelse return null;
         for (span.clip.audio) |a| if (a.track == track) return a.stream;
@@ -730,6 +750,7 @@ pub const Session = struct {
             if (n == out.len) break;
             const nav = navTrack(title.audio_nav, a.track);
             if (nav) |v| if (!v.selectable) continue;
+            if (nav == null and s.has_apps) continue; // the applications select only tracks the title lists
             out[n] = .{ .subtitle = false, .stream = a.stream, .lang = Track.langOf(if (nav) |v| v.langcode else ""), .description = if (nav != null and nav.?.description.len > 0) nav.?.description else a.description };
             n += 1;
         }
@@ -737,6 +758,7 @@ pub const Session = struct {
             if (n == out.len) break;
             const nav = navTrack(title.subtitle_nav, st.track);
             if (nav) |v| if (!v.selectable or v.forced) continue;
+            if (nav == null and s.has_apps) continue;
             out[n] = .{ .subtitle = true, .stream = s.subtitleStream(st.track) orelse continue, .lang = Track.langOf(if (nav) |v| v.langcode else ""), .description = if (nav != null and nav.?.description.len > 0) nav.?.description else st.description };
             n += 1;
         }

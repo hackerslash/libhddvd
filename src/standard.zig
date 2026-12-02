@@ -68,6 +68,8 @@ pub const Standard = struct {
     paused: bool = false,
     /// Trick play: the player's speed (1: normal).
     speed: f64 = 1,
+    /// The title (0-based) the last run played, null for a menu: trick play ends with it.
+    run_title: ?u16 = null,
     stopped: bool = false,
 
     /// The highlight information on screen, and what has been read but not yet reached.
@@ -197,8 +199,11 @@ pub const Standard = struct {
             @as(c_ulonglong, start), @as(c_ulonglong, end),
         });
         const ttn, _ = s.vm.titleChapter();
-        if (s.angleBlock() != null) s.emit(.{ .angle = @intCast(s.vm.sprm[3]) });
-        s.emit(.{ .play = .{ .evob = name, .start = start, .end = end, .pts = s.run_ptm, .time = s.time_ms, .title = if (s.vm.inMenu() or ttn == 0) null else ttn - 1 } });
+        const title: ?u16 = if (s.vm.inMenu() or ttn == 0) null else ttn - 1;
+        if (s.speed != 1 and (title == null or title != s.run_title)) s.setSpeed(1);
+        s.run_title = title;
+        if (s.angleBlock()) |b| s.emit(.{ .angle = b.current });
+        s.emit(.{ .play = .{ .evob = name, .start = start, .end = end, .pts = s.run_ptm, .time = s.time_ms, .title = title } });
     }
 
     /// The first navigation pack at or after byte `at` (before `end`): where an EVOBU starts, and its
@@ -378,7 +383,7 @@ pub const Standard = struct {
                 if (s.paused) s.emit(.{ .pause = false });
                 s.setSpeed(keys.nextSpeed(k == keys.ff, s.speed));
             },
-            keys.angle => if (s.angleBlock()) |b| s.setAngle(@intCast(s.vm.sprm[3] % b.count + 1)),
+            keys.angle => if (s.angleBlock()) |b| s.setAngle(@intCast(b.current % b.count + 1)),
             keys.step_next, keys.step_prev => {
                 s.setSpeed(1);
                 if (!s.paused) s.emit(.{ .pause = true });
@@ -390,7 +395,7 @@ pub const Standard = struct {
     }
 
     /// The current cell's angle block: its first cell (1-based) and how many angles it has; null outside one.
-    fn angleBlock(s: *const Standard) ?struct { first: u16, count: u16 } {
+    fn angleBlock(s: *const Standard) ?struct { first: u16, count: u16, current: u8 } {
         if (s.vm.domain != .tt) return null;
         const p = s.vm.pgc() orelse return null;
         var first = s.vm.celln;
@@ -398,13 +403,16 @@ pub const Standard = struct {
         while (first > 1 and p.cells[first - 1].block_mode != 1) first -= 1;
         var last = first;
         while (last < p.cells.len and p.cells[last - 1].block_mode != 3 and p.cells[last].block_type == 1) last += 1;
-        return .{ .first = first, .count = last - first + 1 };
+        const count = last - first + 1;
+        // SPRM3 can name an angle the block lacks: the VM then plays the first
+        const a = s.vm.sprm[3];
+        return .{ .first = first, .count = count, .current = @intCast(if (a >= 1 and a <= count) a else 1) };
     }
 
     /// Plays angle `a` of the angle block playing, from where the current angle is.
     pub fn setAngle(s: *Standard, a: u8) void {
         const b = s.angleBlock() orelse return;
-        if (a < 1 or a > b.count or s.vm.sprm[3] == a) return;
+        if (a < 1 or a > b.count or b.current == a) return;
         const p = s.vm.pgc() orelse return;
         const c = p.cells[b.first + a - 2];
         const into = std.math.clamp(@as(i64, @intCast(s.time_ms)) * 1000 - cellsBefore(p, b.first), 0, c.duration_us);

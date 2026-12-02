@@ -49,9 +49,17 @@ fn pickSpeed(list: []const f64, arg: f64) ?f64 {
 }
 
 fn setSpeed(w: *World, state: u32, speed: f64) void {
+    if (w.model.play_state == PlayState.pause) if (w.eng) |e| e.command(.{ .pause = false });
     w.model.play_state = state;
     w.model.play_speed = speed;
     if (w.eng) |e| e.command(.{ .speed = speed });
+}
+
+/// The play state for the engine's own pause or resume: a resume keeps trick play going.
+pub fn engineState(w: *const World, paused: bool) u32 {
+    if (paused) return PlayState.pause;
+    const speed = w.model.play_speed orelse return PlayState.play;
+    return if (speed > 1) PlayState.fast_fwd else PlayState.slow_fwd;
 }
 
 /// Back to normal speed, if trick play was on (the caller sets the play state).
@@ -2268,8 +2276,8 @@ pub fn defaultKey(w: *World, key: u8) void {
             const fast = key == 0xC1;
             const state: u32 = if (fast) PlayState.fast_fwd else PlayState.slow_fwd;
             const next = keys.nextSpeed(fast, if (m.play_state == state) m.play_speed orelse 1 else 1);
-            if (m.play_state == PlayState.pause) e.command(.{ .pause = false });
             if (next != 1) setSpeed(w, state, next) else {
+                if (m.play_state == PlayState.pause) e.command(.{ .pause = false });
                 normalSpeed(w);
                 m.play_state = PlayState.play;
             }
