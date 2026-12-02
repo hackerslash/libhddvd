@@ -1,6 +1,6 @@
 //! hddvd-render <disc> <outdir> <action>...: plays a disc headless, in real time, with a pretend video player
 //! that shows whatever it is told to at the speed of the clock, and saves the graphics plane (over grey) as
-//! PPM files. Actions are <seconds>:<what>, what being shot, menu, top, next, up, down, left, right, enter, esc, sub=<track> or seek=<frames>.
+//! PPM files. Actions are <seconds>:<what>, what being shot, menu, top, next, up, down, left, right, enter, esc, angle, tracks, ended (the clip played to its end), sub=<track> or seek=<frames>.
 
 const std = @import("std");
 const hddvd = @import("hddvd");
@@ -32,7 +32,7 @@ pub fn main(init: std.process.Init) !void {
         if (now >= at) {
             next_action += 1;
             const what = a[colon + 1 ..];
-            const key: ?u8 = if (std.mem.eql(u8, what, "menu")) keys.menu else if (std.mem.eql(u8, what, "top")) keys.top_menu else if (std.mem.eql(u8, what, "next")) keys.skip_next else if (std.mem.eql(u8, what, "up")) keys.up else if (std.mem.eql(u8, what, "down")) keys.down else if (std.mem.eql(u8, what, "left")) keys.left else if (std.mem.eql(u8, what, "right")) keys.right else if (std.mem.eql(u8, what, "enter")) keys.enter else if (std.mem.eql(u8, what, "esc")) keys.esc else null;
+            const key: ?u8 = if (std.mem.eql(u8, what, "menu")) keys.menu else if (std.mem.eql(u8, what, "top")) keys.top_menu else if (std.mem.eql(u8, what, "next")) keys.skip_next else if (std.mem.eql(u8, what, "up")) keys.up else if (std.mem.eql(u8, what, "down")) keys.down else if (std.mem.eql(u8, what, "left")) keys.left else if (std.mem.eql(u8, what, "right")) keys.right else if (std.mem.eql(u8, what, "enter")) keys.enter else if (std.mem.eql(u8, what, "esc")) keys.esc else if (std.mem.eql(u8, what, "angle")) keys.angle else null;
             if (key) |k| {
                 s.post(.{ .key_down = k });
                 s.post(.{ .key_up = k });
@@ -40,6 +40,11 @@ pub fn main(init: std.process.Init) !void {
                 s.post(.{ .user_subtitle = try std.fmt.parseInt(u8, what[4..], 10) });
             } else if (std.mem.startsWith(u8, what, "seek=")) {
                 s.seek(try std.fmt.parseInt(u64, what[5..], 10));
+            } else if (std.mem.eql(u8, what, "ended")) {
+                s.playEnded();
+            } else if (std.mem.eql(u8, what, "tracks")) {
+                var buf: [64]hddvd.session.Track = undefined;
+                for (buf[0..s.trackList(&buf)]) |t| std.debug.print("== track {s} {d}\n", .{ if (t.angle) "angle" else if (t.subtitle) "subtitle" else "audio", t.stream });
             } else if (std.mem.eql(u8, what, "shot")) {
                 const f = (s.render() orelse return error.NoFrame).frame;
                 const path = try std.fmt.allocPrint(init.arena.allocator(), "{s}/shot{d}.ppm", .{ args[2], shot });

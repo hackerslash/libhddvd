@@ -63,8 +63,9 @@ def fail(msg):
 class Segment:
     """A run of the title in one colour, caption and tone: the intro, or one chapter."""
 
-    def __init__(self, label, gops, colour, tone):
+    def __init__(self, label, gops, colour, tone, block=0):
         self.label, self.gops, self.colour, self.tone = label, gops, colour, tone
+        self.block = block  # C_CAT cell block mode in an angle block: 1 first, 2 middle, 3 last; 0 none
 
     @property
     def frames(self):
@@ -429,7 +430,11 @@ class Title:
 
     @property
     def frames(self):
-        return sum(s.frames for s in self.segments)
+        return sum(s.frames for s in self.segments if s.block <= 1)  # an angle block plays one of its cells
+
+    @property
+    def chapters(self):
+        return sum(1 for s in self.segments if s.block <= 1)
 
     def chapter_frames(self):
         out, f = [], 0
@@ -478,10 +483,12 @@ def pgci(title, evob_idn, post=(), still=0):
         cat = (0x02000000 if c == 0 else 0x08000000)  # STC discontinuity at the EVOB's start, then seamless
         if c + 1 == len(title.segments):
             cat |= still << 8
+        if seg.block:  # an angle block, not interleaved: each angle's cell is one contiguous run
+            cat = (cat & ~0x08000000) | seg.block << 30 | 1 << 28
         cells.append((cat, seg.frames, units[0].lbn, units[-1].lbn, units[-1].lbn + units[-1].packs - 1))
     n = len(cells)
     gi = bytearray(304)
-    struct.pack_into(">HH", gi, 0, n, n)
+    struct.pack_into(">HH", gi, 0, title.chapters, n)
     gi[4:8] = bcd_time(title.frames)
     struct.pack_into(">H", gi, 12, 0x8000)  # audio stream 0: decoding stream 0
     for i, yuv in enumerate(PALETTE):
@@ -493,7 +500,7 @@ def pgci(title, evob_idn, post=(), still=0):
     if cmdt:
         struct.pack_into(">H", gi, 168, off)
         off += len(cmdt)
-    pgmap = b"".join(struct.pack(">H", i + 1) for i in range(n))
+    pgmap = b"".join(struct.pack(">H", i + 1) for i, seg in enumerate(title.segments) if seg.block <= 1)
     struct.pack_into(">H", gi, 170, off)
     off += len(pgmap)
     cpbit = b"".join(struct.pack(">I4sIIIIHH", cat, bcd_time(fr), fs, 0, ls, le, 0, 0)
@@ -531,7 +538,7 @@ def write_standard(root, titles):
         body += p
     pgcit = struct.pack(">HHI", len(pgcs), 0, 8 + len(srp) + len(body) - 1) + srp + body
 
-    ttus = [[(i + 1, k + 1) for k in range(len(t.segments))] for i, t in enumerate(titles)]
+    ttus = [[(i + 1, k + 1) for k in range(t.chapters)] for i, t in enumerate(titles)]
     ptt_body = b"".join(struct.pack(">HH", *e) for ttu in ttus for e in ttu)
     sa, sas = 8 + 4 * len(ttus), []
     for ttu in ttus:
@@ -544,13 +551,14 @@ def write_standard(root, titles):
     maps = []
     for i, t in enumerate(titles):
         secs = int(t.frames * FPS[1] / FPS[0])
+        evobus = [e for e in t.evobus if t.segments[e.cell].block <= 1]  # the first angle's
         ents = []
         for s in range(1, secs + 1):
             f = s * FPS[0] // FPS[1]
-            k = min(f // GOP, len(t.evobus) - 1)
-            nxt = min((s + 1) * FPS[0] // FPS[1] // GOP, len(t.evobus) - 1)
-            disc = s == secs or t.evobus[nxt].cell != t.evobus[k].cell
-            ents.append(t.evobus[k].lbn | (0x80000000 if disc else 0))
+            k = min(f // GOP, len(evobus) - 1)
+            nxt = min((s + 1) * FPS[0] // FPS[1] // GOP, len(evobus) - 1)
+            disc = s == secs or evobus[nxt].cell != evobus[k].cell
+            ents.append(evobus[k].lbn | (0x80000000 if disc else 0))
         maps.append(struct.pack(">BBH", 1, 0, len(ents)) + b"".join(struct.pack(">I", e) for e in ents))
     sa, sas = 8 + 4 * len(maps), []
     for m in maps:
@@ -599,7 +607,7 @@ def write_standard(root, titles):
     vmg_lbs = 3
     vts_sa = 2 * vmg_lbs  # the VTS follows the VMGI and its backup
     tt = struct.pack(">HHI", len(titles), 0, 8 + 16 * len(titles) - 1) + b"".join(
-        struct.pack(">BBHHHHHI", 0x00, 1, 0, len(t.segments), 0, 1, i + 1, vts_sa) for i, t in enumerate(titles))
+        struct.pack(">BBHHHHHI", 0x00, 2 if t.chapters < len(t.segments) else 1, 0, t.chapters, 0, 1, i + 1, vts_sa) for i, t in enumerate(titles))
     atr = struct.pack(">II", 8 + 918 - 1, 0) + bytes(mat[232:1150])
     atrt = struct.pack(">HHII", 1, 0, 12 + len(atr) - 1, 12) + atr
     vmat = bytearray(SECTOR)
@@ -909,7 +917,13 @@ def main():
         cache = {}
         if "standard" in kinds:
             intro = make_title(ffmpeg, font, work, "INTRO", intro_segs, 1, 0, cache, {0: menu_packets()})
-            feature = make_title(ffmpeg, font, work, "FEATURE", feature_segs, 2, len(intro.evob) // SECTOR, cache)
+            # Chapter 2 in two angles (Standard Content only).
+            segs = list(feature_segs)
+            if len(segs) > 1:
+                a2 = segs[1]
+                segs[1:2] = [Segment(a2.label + " Angle 1", a2.gops, a2.colour, a2.tone, block=1),
+                             Segment(a2.label + " Angle 2", a2.gops, "0x206020", a2.tone + 55, block=3)]
+            feature = make_title(ffmpeg, font, work, "FEATURE_STD", segs, 2, len(intro.evob) // SECTOR, cache)
             write_standard(os.path.join(args.out, "standard"), [intro, feature])
         if "advanced" in kinds:
             intro = make_title(ffmpeg, font, work, "INTRO", intro_segs, 1, 0, cache)

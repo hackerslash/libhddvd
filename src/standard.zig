@@ -183,7 +183,7 @@ pub const Standard = struct {
         s.run_last = last;
         s.run_us = cellsBefore(p, s.vm.celln) + offsetUs(c, @intCast(start / sector - c.first_sector));
         s.time_ms = @intCast(@divTrunc(s.run_us, 1000));
-        s.run_len = cellsBefore(p, last + 1) - s.run_us;
+        s.run_len = cellsBefore(p, last) + p.cells[last - 1].duration_us - s.run_us;
         s.side.restart(files, start, end, p.hd_palette);
         s.clearHli();
         s.pts = 0;
@@ -197,6 +197,7 @@ pub const Standard = struct {
             @as(c_ulonglong, start), @as(c_ulonglong, end),
         });
         const ttn, _ = s.vm.titleChapter();
+        if (s.angleBlock() != null) s.emit(.{ .angle = @intCast(s.vm.sprm[3]) });
         s.emit(.{ .play = .{ .evob = name, .start = start, .end = end, .pts = s.run_ptm, .time = s.time_ms, .title = if (s.vm.inMenu() or ttn == 0) null else ttn - 1 } });
     }
 
@@ -229,8 +230,10 @@ pub const Standard = struct {
 
     /// The PGC time (µs) where cell `n` (1-based) starts: the first-angle cells before it.
     fn cellsBefore(p: *const nav.Pgc, n: u16) i64 {
+        var first = n; // an angle's cell starts where its block does
+        while (first > 1 and first <= p.cells.len and p.cells[first - 1].block_type == 1 and p.cells[first - 1].block_mode > 1) first -= 1;
         var t: i64 = 0;
-        for (p.cells[0 .. n - 1]) |c| if (c.block_mode <= 1) {
+        for (p.cells[0 .. first - 1]) |c| if (c.block_mode <= 1) {
             t += c.duration_us;
         };
         return t;
@@ -375,6 +378,7 @@ pub const Standard = struct {
                 if (s.paused) s.emit(.{ .pause = false });
                 s.setSpeed(keys.nextSpeed(k == keys.ff, s.speed));
             },
+            keys.angle => if (s.angleBlock()) |b| s.setAngle(@intCast(s.vm.sprm[3] % b.count + 1)),
             keys.step_next, keys.step_prev => {
                 s.setSpeed(1);
                 if (!s.paused) s.emit(.{ .pause = true });
@@ -385,11 +389,41 @@ pub const Standard = struct {
         s.follow();
     }
 
-    /// The title set's audio and sub-picture streams with their languages (in a title; none in menus).
+    /// The current cell's angle block: its first cell (1-based) and how many angles it has; null outside one.
+    fn angleBlock(s: *const Standard) ?struct { first: u16, count: u16 } {
+        if (s.vm.domain != .tt) return null;
+        const p = s.vm.pgc() orelse return null;
+        var first = s.vm.celln;
+        if (first == 0 or first > p.cells.len or p.cells[first - 1].block_type != 1) return null;
+        while (first > 1 and p.cells[first - 1].block_mode != 1) first -= 1;
+        var last = first;
+        while (last < p.cells.len and p.cells[last - 1].block_mode != 3 and p.cells[last].block_type == 1) last += 1;
+        return .{ .first = first, .count = last - first + 1 };
+    }
+
+    /// Plays angle `a` of the angle block playing, from where the current angle is.
+    pub fn setAngle(s: *Standard, a: u8) void {
+        const b = s.angleBlock() orelse return;
+        if (a < 1 or a > b.count or s.vm.sprm[3] == a) return;
+        const p = s.vm.pgc() orelse return;
+        const c = p.cells[b.first + a - 2];
+        const into = std.math.clamp(@as(i64, @intCast(s.time_ms)) * 1000 - cellsBefore(p, b.first), 0, c.duration_us);
+        const span: i64 = c.last_sector - c.first_sector;
+        s.vm.sprm[3] = a;
+        s.vm.seekCell(b.first, if (c.duration_us > 0) @intCast(@divTrunc(span * into, c.duration_us)) else 0);
+        s.follow();
+    }
+
+    /// The title set's audio and sub-picture streams with their languages (in a title; none in menus), and the
+    /// angles of the angle block playing.
     pub fn trackList(s: *const Standard, out: []session.Track) usize {
         if (s.vm.domain != .tt) return 0;
         const vts = s.vm.vts() orelse return 0;
         var n: usize = 0;
+        if (s.angleBlock()) |b| for (1..b.count + 1) |a| if (n < out.len) {
+            out[n] = .{ .subtitle = false, .angle = true, .stream = @intCast(a) };
+            n += 1;
+        };
         for (vts.audio_lang[0..vts.n_audio], 0..) |*l, i| {
             if (n == out.len) break;
             out[n] = .{ .subtitle = false, .stream = @intCast(i + 1), .lang = langOf(l) };
@@ -623,3 +657,17 @@ pub const Standard = struct {
         return null;
     }
 };
+
+test "an angle's cell starts where its block does" {
+    const cell = struct {
+        fn make(secs: i64, mode: u2) nav.Cell {
+            return .{ .first_sector = 0, .last_sector = 0, .duration_us = secs * 1_000_000, .block_mode = mode, .block_type = if (mode != 0) 1 else 0, .seamless = false, .stc_discontinuity = false, .still = 0, .cmd_count = 0, .cmd_first = 0 };
+        }
+    };
+    // 10 s, then a 3-angle block of 4 s, then 6 s.
+    var cells = [_]nav.Cell{ cell.make(10, 0), cell.make(4, 1), cell.make(4, 2), cell.make(4, 3), cell.make(6, 0) };
+    var p: nav.Pgc = undefined;
+    p.cells = &cells;
+    for ([_]u16{ 2, 3, 4 }) |n| try std.testing.expectEqual(10_000_000, Standard.cellsBefore(&p, n));
+    try std.testing.expectEqual(14_000_000, Standard.cellsBefore(&p, 5));
+}

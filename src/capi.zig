@@ -24,7 +24,7 @@ pub const Options = extern struct {
     no_menus: c_int = 0,
 };
 
-pub const OutKind = enum(c_int) { play = 1, blank = 2, pause = 3, stop = 4, audio_stream = 5, subtitle_stream = 6, mix = 7, speed = 8, step = 9 };
+pub const OutKind = enum(c_int) { play = 1, blank = 2, pause = 3, stop = 4, audio_stream = 5, subtitle_stream = 6, mix = 7, speed = 8, step = 9, angle = 10 };
 
 /// A changeLayout; scale_d 0: the default place.
 pub const Layout = extern struct { x: c_int, y: c_int, scale_n: c_int, scale_d: c_int, crop: [4]c_int };
@@ -204,6 +204,10 @@ export fn hddvd_take(h: *Handle, out: *Out) c_int {
             out.kind = @intFromEnum(OutKind.step);
             out.value = d;
         },
+        .angle => |a| {
+            out.kind = @intFromEnum(OutKind.angle);
+            out.value = a;
+        },
         .audio_stream => |n| {
             out.kind = @intFromEnum(OutKind.audio_stream);
             out.value = n;
@@ -248,7 +252,7 @@ export fn hddvd_tracks(h: *Handle, out: [*]Track, max: c_int) c_int {
     var buf: [64]session.Track = undefined;
     const n = h.d.trackList(buf[0..@min(buf.len, @as(usize, @intCast(@max(0, max))))]);
     for (buf[0..n], out) |t, *o| {
-        o.* = .{ .kind = @intFromEnum(if (t.subtitle) OutKind.subtitle_stream else OutKind.audio_stream), .stream = t.stream, .lang = @splat(0), .description = @splat(0) };
+        o.* = .{ .kind = @intFromEnum(if (t.angle) OutKind.angle else if (t.subtitle) OutKind.subtitle_stream else OutKind.audio_stream), .stream = t.stream, .lang = @splat(0), .description = @splat(0) };
         if (t.lang[0] != 0) o.lang[0..2].* = t.lang;
         const d = @min(t.description.len, o.description.len - 1);
         @memcpy(o.description[0..d], t.description[0..d]);
@@ -283,6 +287,7 @@ export fn hddvd_seek(h: *Handle, frames: u64) void {
 /// The host's track menu: kind HDDVD_OUT_AUDIO or HDDVD_OUT_SUBTITLE, a stream as hddvd_tracks gives it (0: subtitles off).
 export fn hddvd_select(h: *Handle, kind: c_int, stream: c_int) void {
     if (stream < 0 or stream > 255) return;
+    if (kind == @intFromEnum(OutKind.angle)) return h.d.setAngle(@intCast(stream));
     h.d.selectStream(kind == @intFromEnum(OutKind.subtitle_stream), @intCast(stream));
 }
 

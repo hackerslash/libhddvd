@@ -46,12 +46,16 @@ pub const Out = union(enum) {
     /// Trick play: the player's speed (1: normal), a frame step forward (1) or back (-1) from a pause.
     speed: f64,
     step: i8,
+    /// Standard Content: the angle (1-based) now playing.
+    angle: u8,
 };
 
 /// An audio or subtitle stream of what plays, for the host's track menu. `stream` is as `Out.audio_stream` and
 /// `Out.subtitle_stream` number it; `lang` an ISO 639-1 code, or zeros.
 pub const Track = struct {
     subtitle: bool,
+    /// An angle of the angle block playing (Standard Content): `stream` is its number, as `Out.angle`.
+    angle: bool = false,
     stream: u8,
     lang: [2]u8 = @splat(0),
     description: []const u8 = "",

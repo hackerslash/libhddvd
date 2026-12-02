@@ -112,6 +112,11 @@ pub const Disc = union(enum) {
         }
     }
 
+    /// Standard Content only: Advanced Content has no angle blocks of its own to switch.
+    pub fn setAngle(d: Disc, a: u8) void {
+        if (d == .std) d.std.setAngle(a);
+    }
+
     pub fn selectStream(d: Disc, subtitle: bool, stream: u8) void {
         switch (d) {
             inline else => |s| s.selectStream(subtitle, stream),

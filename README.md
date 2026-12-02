@@ -41,7 +41,9 @@ cc examples/play.c $(pkg-config --cflags --libs libhddvd) -o play && ./play disc
 ```
 
 Remote control keys go in with `hddvd_key` (Annex V key codes, `HDDVD_VK_*`), the mouse with `hddvd_mouse`. The
-host reads disc files through `hddvd_file_*`, which decrypt as they read.
+host reads disc files through `hddvd_file_*`, which decrypt as they read. For a track menu, `hddvd_tracks` lists
+the audio and subtitle streams of what plays (and, in a Standard Content angle block, its angles), and
+`hddvd_select` picks one the way the disc's own menus do.
 
 ## Build
 
@@ -56,7 +58,7 @@ zig build render                            # hddvd-render: plays a disc headles
 
 `tools/make_test_disc.py OUT` writes a small Standard Content and an Advanced Content test disc (needs ffmpeg).
 The Standard Content intro is a menu: two buttons, Play (the feature) and Replay, held on a still until one is
-pressed.
+pressed. The feature's chapter 2 is an angle block of two angles.
 
 Linux needs `libasound2-dev` (menu sounds). Builds for macOS, Windows and Linux are attached to each
 [release](https://github.com/hackerslash/libhddvd/releases).
@@ -109,7 +111,8 @@ Based on the HD DVD specification from https://github.com/amp64/hddvd-docs. The 
 script APIs are implemented; a few details may differ, and where discs rely on a different behaviour than the
 spec describes, the library follows the discs. Not implemented yet:
 
-- Standard Content: angles play the first angle only; karaoke and parental management are not implemented.
+- Standard Content: angle blocks whose angles are interleaved (seamless angle change) play as stored, all angles
+  mixed; karaoke and parental management are not implemented.
 - Timed layout changes land at once; the sub video's luma key is not applied.
 
 Advanced Content (HDi):

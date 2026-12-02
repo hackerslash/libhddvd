@@ -59,6 +59,7 @@ enum hddvd_out_kind {
     HDDVD_OUT_MIX = 7,      /* layouts and levels below; value bit 0: the clip has a sub video, bit 1 a sub audio */
     HDDVD_OUT_SPEED = 8,    /* play at value / 1000 times normal speed (1000: normal; forward only) */
     HDDVD_OUT_STEP = 9,     /* from a pause, show the next (value 1) or previous (-1) frame */
+    HDDVD_OUT_ANGLE = 10,   /* Standard Content: angle value (1-based) of the angle block now plays */
 };
 
 /* A changeLayout: the video scaled by scale_n/scale_d with its origin at (x, y), showing crop (x, y, w, h) of
@@ -110,7 +111,7 @@ void hddvd_info(hddvd_t *h, hddvd_info_t *out);
 
 /* An audio or subtitle stream of what plays, for a track menu. */
 typedef struct {
-    int kind;             /* HDDVD_OUT_AUDIO or HDDVD_OUT_SUBTITLE */
+    int kind;             /* HDDVD_OUT_AUDIO, HDDVD_OUT_SUBTITLE or HDDVD_OUT_ANGLE */
     int stream;           /* as those outputs number it */
     char lang[4];         /* ISO 639-1, "" if unknown */
     char description[64]; /* the disc's own name for it, "" if none */
@@ -126,7 +127,7 @@ void hddvd_set_paused(hddvd_t *h, int on);
 void hddvd_set_volume(hddvd_t *h, float volume, int muted);  /* for menu sounds; 1.0 = 100 % */
 
 /* The user. */
-void hddvd_select(hddvd_t *h, int kind, int stream);  /* HDDVD_OUT_AUDIO/SUBTITLE, a stream from hddvd_tracks; 0: subtitles off */
+void hddvd_select(hddvd_t *h, int kind, int stream);  /* HDDVD_OUT_AUDIO/SUBTITLE/ANGLE, a stream from hddvd_tracks; 0: subtitles off */
 void hddvd_key(hddvd_t *h, int vk);             /* Annex V virtual key code */
 void hddvd_mouse(hddvd_t *h, int kind, int x, int y);  /* aperture pixels; kind 0 move, 1 down, 2 up */
 void hddvd_seek(hddvd_t *h, uint64_t frames);
@@ -152,6 +153,7 @@ void hddvd_file_close(hddvd_file_t *f);
 #define HDDVD_VK_SKIP_PREV 0xC8
 #define HDDVD_VK_PLAY      0xFA
 #define HDDVD_VK_PAUSE     0xB3
+#define HDDVD_VK_ANGLE     0xCC  /* Standard Content: the next angle of an angle block */
 #define HDDVD_VK_FF        0xC1  /* fast forward: 2x, 4x, 8x, 16x, then normal */
 #define HDDVD_VK_SF        0xC3  /* slow forward: 1/2, 1/4, then normal */
 #define HDDVD_VK_STEP_NEXT 0xC5  /* pause, then a frame forward */

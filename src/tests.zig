@@ -8,6 +8,7 @@ test {
     _ = @import("udf.zig");
     _ = @import("vm.zig");
     _ = @import("ifo.zig");
+    _ = @import("standard.zig");
     _ = @import("adv/dom.zig");
     _ = @import("adv/xpl.zig");
     _ = @import("adv/vti.zig");

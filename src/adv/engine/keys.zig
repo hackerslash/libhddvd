@@ -90,6 +90,7 @@ pub const step_prev: Key = 0xC6;
 pub const skip_next: Key = 0xC7;
 pub const skip_prev: Key = 0xC8;
 pub const menu: Key = 0xCE;
+pub const angle: Key = 0xCC;
 pub const top_menu: Key = 0xCF;
 pub const mouse_1: Key = 0x01;
 
