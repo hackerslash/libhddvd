@@ -54,6 +54,10 @@ zig build test                              # unit tests
 zig build render                            # hddvd-render: plays a disc headless, saves the menus as images
 ```
 
+`tools/make_test_disc.py OUT` writes a small Standard Content and an Advanced Content test disc (needs ffmpeg).
+The Standard Content intro is a menu: two buttons, Play (the feature) and Replay, held on a still until one is
+pressed.
+
 Linux needs `libasound2-dev` (menu sounds). Builds for macOS, Windows and Linux are attached to each
 [release](https://github.com/hackerslash/libhddvd/releases).
 
@@ -69,6 +73,19 @@ AACS discs need the disc's key in a key database, `KEYDB.cfg` (the libaacs forma
 | Linux | `~/.config/aacs/KEYDB.cfg` |
 
 When the key is missing, `hddvd_open` fails and the log names the disc ID to look for.
+
+## Trick play
+
+Forward only. The remote's `HDDVD_VK_FF` steps through 2×, 4×, 8× and 16×, `HDDVD_VK_SF` through ½× and ¼×,
+each then back to normal; `HDDVD_VK_STEP_NEXT` / `HDDVD_VK_STEP_PREV` pause and show the next or previous frame.
+Discs can catch these keys, or call `Playlist.fastForward`, `slowForward` and `stepForward` / `stepBackward`
+themselves; Standard Content discs that prohibit scanning ignore them. Either way the host is told through
+`hddvd_take`:
+
+- `HDDVD_OUT_SPEED`: play at `value / 1000` times normal speed (1000: normal again);
+- `HDDVD_OUT_STEP`: from a pause, show the next (`value` 1) or previous (-1) frame.
+
+Play and Pause return to normal speed (on Advanced Content discs, a new title too). Reverse speeds are not offered.
 
 ## Persistent storage
 
@@ -102,7 +119,7 @@ Advanced Content (HDi):
 - Advanced Subtitles.
 - Playing Standard Content from Advanced Content (`StandardContentPlayer.play` does nothing).
 - Secondary video played from a file by script (`SecondaryVideoPlayer.play`), and clips with `sync="none"`.
-- Trick play: fast forward, fast reverse, slow motion and frame stepping (the API reports them as unsupported).
+- Reverse trick play (fast and slow reverse): forward speeds, slow motion and frame steps both ways do play.
 - Video capture (`MainVideo.capture`) and image scaling (`changeImageSize`).
 - The markup audio object (`audio/x-wav` objects in a page).
 - Full Restricted Mode (Annex X), including signature authentication and read-only arbitrary XML documents.

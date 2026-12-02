@@ -43,6 +43,9 @@ pub const Out = union(enum) {
     subtitle_stream: u8,
     /// Sent with every play and whenever an application changes them.
     mix: Mix,
+    /// Trick play: the player's speed (1: normal), a frame step forward (1) or back (-1) from a pause.
+    speed: f64,
+    step: i8,
 };
 
 /// A changeLayout: `scale` null places the main video fitted, the sub video at its own size, centred.
@@ -589,6 +592,8 @@ pub const Session = struct {
                 s.emit(.{ .pause = on });
             },
             .stop => s.stop(),
+            .speed => |x| s.emit(.{ .speed = x }),
+            .step => |d| s.emit(.{ .step = d }),
             .tracks => |t| {
                 if (t.audio) |n| if (s.audioStream(n)) |st| s.emit(.{ .audio_stream = st });
                 if (t.subtitle) |n| s.sub_track = n;

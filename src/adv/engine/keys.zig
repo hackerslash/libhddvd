@@ -83,6 +83,10 @@ pub const left_down: Key = 0x2B;
 pub const right_down: Key = 0x2C;
 pub const play: Key = 0xFA;
 pub const pause: Key = 0xB3;
+pub const ff: Key = 0xC1;
+pub const sf: Key = 0xC3;
+pub const step_next: Key = 0xC5;
+pub const step_prev: Key = 0xC6;
 pub const skip_next: Key = 0xC7;
 pub const skip_prev: Key = 0xC8;
 pub const menu: Key = 0xCE;
@@ -124,3 +128,15 @@ test "access keys" {
     try std.testing.expect(matches("bogus  VK_ENTER ", enter));
     try std.testing.expectEqualStrings("VK_TOP_MENU", name(top_menu).?);
 }
+
+/// Trick play speeds (forward only), as Playlist.playSpeed reports them.
+pub const fast_speeds = [_]f64{ 2, 4, 8, 16 };
+pub const slow_speeds = [_]f64{ 0.5, 0.25 };
+
+/// The speed after `cur` for the remote's FF or SF key: through the list, then back to normal (1).
+pub fn nextSpeed(fast: bool, cur: f64) f64 {
+    const list: []const f64 = if (fast) &fast_speeds else &slow_speeds;
+    const i = if (std.mem.indexOfScalar(f64, list, cur)) |k| k + 1 else 0;
+    return if (i < list.len) list[i] else 1;
+}
+

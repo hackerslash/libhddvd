@@ -7,7 +7,7 @@
 //! tick's to raise the timeline's system events (Table 8.3.1-1: scheduled, chapter, clip begin, track changes,
 //! clip end) and to reselect the current tracks (Vol. 1 §4.3.19.4.2, Algorithm A1).
 //!
-//! This player has no trick play speeds (the speed arrays are empty), no slow or step playback, no capture of
+//! Trick play is forward only (fast and slow forward, frame steps both ways; the reverse speed arrays are empty). No capture of
 //! the main video (Main Video layout and capture come with the compositor: Phase 6) and no Standard Content
 //! transitions (Phase 7). Layout and mixing values are kept and sent to the demux.
 //! No VLC dependency.
@@ -37,6 +37,29 @@ pub const PlayState = struct {
     pub const slow_fwd = 5;
     pub const slow_rev = 6;
 };
+
+const fast_speeds = keys.fast_speeds;
+const slow_speeds = keys.slow_speeds;
+
+/// A speed of `list` by value, else by index (discs pass either). ponytail: a value wins where both fit (2).
+fn pickSpeed(list: []const f64, arg: f64) ?f64 {
+    if (std.mem.indexOfScalar(f64, list, arg)) |_| return arg;
+    if (arg >= 0 and arg < @as(f64, @floatFromInt(list.len)) and arg == @floor(arg)) return list[@intFromFloat(arg)];
+    return null;
+}
+
+fn setSpeed(w: *World, state: u32, speed: f64) void {
+    w.model.play_state = state;
+    w.model.play_speed = speed;
+    if (w.eng) |e| e.command(.{ .speed = speed });
+}
+
+/// Back to normal speed, if trick play was on (the caller sets the play state).
+fn normalSpeed(w: *World) void {
+    if (w.model.play_speed == null) return;
+    w.model.play_speed = null;
+    if (w.eng) |e| e.command(.{ .speed = 1 });
+}
 
 pub const Result = struct {
     pub const succeeded = 1;
@@ -141,7 +164,7 @@ pub const Model = struct {
     menu_language: [2]u8 = "en".*,
     // Presentation parameters (Table W-3).
     play_state: u32 = PlayState.play,
-    play_speed: ?u32 = null,
+    play_speed: ?f64 = null,
     tracks: Tracks = .{},
     effect_playing: bool = false,
     effect_serial: u64 = 0,
@@ -903,6 +926,9 @@ const Caps = struct {
     fn no(_: *Script) bool {
         return false;
     }
+    fn yes(_: *Script) bool {
+        return true;
+    }
 };
 
 const capabilities_class: js.Class = .{
@@ -932,7 +958,7 @@ const network_caps_class: js.Class = .{ .name = "NetworkCapabilities", .members 
 const font_caps_class: js.Class = .{ .name = "FontCapabilities", .members = &.{ js.prop("openType", Caps.openType, null), js.constant("CLASS_1", 1), js.constant("CLASS_2", 2) } };
 const playback_caps_class: js.Class = .{
     .name = "PlaybackCapabilities",
-    .members = &.{ js.prop("slowForward", Caps.no, null), js.prop("slowReverse", Caps.no, null), js.prop("stepForward", Caps.no, null), js.prop("stepReverse", Caps.no, null) },
+    .members = &.{ js.prop("slowForward", Caps.yes, null), js.prop("slowReverse", Caps.no, null), js.prop("stepForward", Caps.yes, null), js.prop("stepReverse", Caps.yes, null) },
 };
 
 // ---- Playlist (Z.10.12), Title (Z.10.13), Chapter (Z.10.14) ---------------------------------------------------------
@@ -978,7 +1004,7 @@ fn jumpTitle(s: *Script, index: u16, time: u64, bookmark: bool) js.Error!void {
         // is not called while VLC is paused.
         if (m.play_state == PlayState.pause) command(s, .{ .pause = false });
         m.play_state = PlayState.play;
-        m.play_speed = null;
+        normalSpeed(s.world);
     }
     command(s, .{ .jump_title = .{ .title = index, .time = time } });
 }
@@ -1015,9 +1041,21 @@ const PL = struct {
         return modelOf(s).play_state;
     }
     fn playSpeed(s: *Script) f64 {
-        return if (modelOf(s).play_speed) |x| @floatFromInt(x) else std.math.nan(f64);
+        return modelOf(s).play_speed orelse std.math.nan(f64);
     }
-    fn speeds(s: *Script) js.Error!Value {
+    fn speedArray(s: *Script, list: []const f64) js.Error!Value {
+        const arr = try s.cx.array();
+        errdefer s.cx.free(arr);
+        for (list, 0..) |x, i| try s.cx.setIndex(arr, @intCast(i), s.cx.number(x));
+        return arr;
+    }
+    fn fastSpeeds(s: *Script) js.Error!Value {
+        return speedArray(s, &fast_speeds);
+    }
+    fn slowSpeeds(s: *Script) js.Error!Value {
+        return speedArray(s, &slow_speeds);
+    }
+    fn noSpeeds(s: *Script) js.Error!Value {
         return s.cx.array();
     }
     fn load(s: *Script, u: []const u8) js.Error!void {
@@ -1029,32 +1067,42 @@ const PL = struct {
     fn play(s: *Script) js.Error!void {
         const m = modelOf(s);
         if (m.capturing) return error.InvalidCall;
+        normalSpeed(s.world);
         m.play_state = PlayState.play;
-        m.play_speed = null;
         command(s, .{ .pause = false });
     }
     fn pause(s: *Script) js.Error!void {
         const m = modelOf(s);
         if (m.main.changing or m.sub.changing) return error.InvalidCall;
+        normalSpeed(s.world);
         m.play_state = PlayState.pause;
-        m.play_speed = null;
         command(s, .{ .pause = true });
     }
     fn stop(s: *Script) void {
         command(s, .stop);
     }
-    /// No fast speeds (the arrays are empty): any index is outside them.
-    fn fast(s: *Script, speed: u32) js.Error!void {
-        _ = speed;
+    fn trick(s: *Script, list: []const f64, state: u32, arg: f64) js.Error!void {
         const m = modelOf(s);
         if (m.capturing or m.main.changing or m.sub.changing) return error.InvalidCall;
-        return error.Argument;
+        setSpeed(s.world, state, pickSpeed(list, arg) orelse return error.Argument);
     }
-    fn slow(_: *Script, _: u32) js.Error!void {
-        return error.NotSupported;
+    fn fastFwd(s: *Script, arg: f64) js.Error!void {
+        return trick(s, &fast_speeds, PlayState.fast_fwd, arg);
     }
-    fn step(_: *Script) js.Error!void {
-        return error.NotSupported;
+    fn slowFwd(s: *Script, arg: f64) js.Error!void {
+        return trick(s, &slow_speeds, PlayState.slow_fwd, arg);
+    }
+    /// No reverse speeds (the arrays are empty): any argument is outside them.
+    fn reverse(s: *Script, arg: f64) js.Error!void {
+        return trick(s, &.{}, PlayState.fast_rev, arg);
+    }
+    fn stepFwd(s: *Script) js.Error!void {
+        if (modelOf(s).play_state != PlayState.pause) return error.InvalidCall;
+        command(s, .{ .step = 1 });
+    }
+    fn stepBack(s: *Script) js.Error!void {
+        if (modelOf(s).play_state != PlayState.pause) return error.InvalidCall;
+        command(s, .{ .step = -1 });
     }
 };
 
@@ -1067,20 +1115,20 @@ const playlist_class: js.Class = .{
         js.prop("currentChapter", PL.currentChapter, null),
         js.prop("playState", PL.playState, null),
         js.prop("playSpeed", PL.playSpeed, null),
-        js.prop("fastForwardSpeed", PL.speeds, null),
-        js.prop("fastReverseSpeed", PL.speeds, null),
-        js.prop("slowForwardSpeed", PL.speeds, null),
-        js.prop("slowReverseSpeed", PL.speeds, null),
+        js.prop("fastForwardSpeed", PL.fastSpeeds, null),
+        js.prop("fastReverseSpeed", PL.noSpeeds, null),
+        js.prop("slowForwardSpeed", PL.slowSpeeds, null),
+        js.prop("slowReverseSpeed", PL.noSpeeds, null),
         js.method("load", PL.load),
         js.method("play", PL.play),
         js.method("pause", PL.pause),
         js.method("stop", PL.stop),
-        js.method("fastForward", PL.fast),
-        js.method("fastReverse", PL.fast),
-        js.method("slowForward", PL.slow),
-        js.method("slowReverse", PL.slow),
-        js.method("stepForward", PL.step),
-        js.method("stepBackward", PL.step),
+        js.method("fastForward", PL.fastFwd),
+        js.method("fastReverse", PL.reverse),
+        js.method("slowForward", PL.slowFwd),
+        js.method("slowReverse", PL.reverse),
+        js.method("stepForward", PL.stepFwd),
+        js.method("stepBackward", PL.stepBack),
         js.constant("PLAYSTATE_PLAY", PlayState.play),
         js.constant("PLAYSTATE_PAUSE", PlayState.pause),
         js.constant("PLAYSTATE_FAST_FWD", PlayState.fast_fwd),
@@ -2182,7 +2230,7 @@ pub fn titleBegins(w: *World) void {
     m.tracks.cur_audio = null;
     m.tracks.cur_sub = null;
     m.play_state = PlayState.play;
-    m.play_speed = null;
+    normalSpeed(w);
     m.main = .{ .crop_w = w.aperture_w, .crop_h = w.aperture_h };
     m.sub = .{ .scale = .{ 16, 16 }, .crop_w = w.aperture_w, .crop_h = w.aperture_h };
     m.sub_alpha = 0;
@@ -2206,15 +2254,33 @@ pub fn defaultKey(w: *World, key: u8) void {
     const title = curTitle(w);
     switch (key) {
         0xFA => { // VK_PLAY
+            normalSpeed(w);
             m.play_state = PlayState.play;
-            m.play_speed = null;
             e.command(.{ .pause = false });
         },
         0xB3 => { // VK_PAUSE
             const pause = m.play_state != PlayState.pause;
+            normalSpeed(w);
             m.play_state = if (pause) PlayState.pause else PlayState.play;
-            m.play_speed = null;
             e.command(.{ .pause = pause });
+        },
+        0xC1, 0xC3 => { // VK_FF, VK_SF: the next speed of the list, then back to normal
+            const fast = key == 0xC1;
+            const state: u32 = if (fast) PlayState.fast_fwd else PlayState.slow_fwd;
+            const next = keys.nextSpeed(fast, if (m.play_state == state) m.play_speed orelse 1 else 1);
+            if (m.play_state == PlayState.pause) e.command(.{ .pause = false });
+            if (next != 1) setSpeed(w, state, next) else {
+                normalSpeed(w);
+                m.play_state = PlayState.play;
+            }
+        },
+        0xC5, 0xC6 => { // VK_STEP_NEXT, VK_STEP_PREV: a frame, from a pause
+            if (m.play_state != PlayState.pause) {
+                normalSpeed(w);
+                m.play_state = PlayState.pause;
+                e.command(.{ .pause = true });
+            }
+            e.command(.{ .step = if (key == 0xC5) 1 else -1 });
         },
         0xC8 => { // VK_SKIP_PREV: currentChapter.top()
             const t = title orelse return;
@@ -2236,7 +2302,7 @@ pub fn defaultKey(w: *World, key: u8) void {
                     if (next != i) {
                         if (m.play_state == PlayState.pause) e.command(.{ .pause = false }); // as Title.jump
                         m.play_state = PlayState.play;
-                        m.play_speed = null;
+                        normalSpeed(w);
                     }
                     e.command(.{ .jump_title = .{ .title = @intCast(next), .time = 0 } });
                     return;
@@ -2371,7 +2437,7 @@ pub fn systemVariable(w: *World, name: []const u8) ?xpath.Value {
         return .{ .string = w.var_buf[0..s.len] };
     }
     if (eq(u8, name, "playState")) return num.f(m.play_state);
-    if (eq(u8, name, "playSpeed")) return num.opt(m.play_speed);
+    if (eq(u8, name, "playSpeed")) return .{ .number = m.play_speed orelse std.math.nan(f64) };
     if (eq(u8, name, "playStateOfSecondaryVideoPlayer")) return num.f(m.svp_state);
     if (eq(u8, name, "elapsedTimeOfSecondaryVideoPlayer")) return .{ .string = "" };
     if (eq(u8, name, "currentVideoTrackNumber")) return num.opt(m.tracks.cur_video);
@@ -2567,9 +2633,13 @@ test "the Player API on a title" {
         \\tr.selectAudioLanguage("en", 0); assertEq(tr.currentAudioTrackNumber, 1); assertEq(tr.selectedAudioTrackNumber, 1);
         \\// The play state.
         \\pl.pause(); assertEq(pl.playState, pl.PLAYSTATE_PAUSE); assertEq(pl.playSpeed, NaN);
-        \\assertThrows(function () { pl.fastForward(0); }, "HDDVD_E_ARGUMENT"); assertEq(pl.fastForwardSpeed.length, 0);
-        \\assertThrows(function () { pl.slowForward(0); }, "HDDVD_E_NOTSUPPORTED");
-        \\assertThrows(function () { pl.stepForward(); }, "HDDVD_E_NOTSUPPORTED");
+        \\assertEq(pl.fastForwardSpeed.length, 4); assertEq(pl.slowForwardSpeed[0], 0.5); assertEq(pl.fastReverseSpeed.length, 0);
+        \\pl.stepForward(); pl.stepBackward();
+        \\pl.fastForward(4); assertEq(pl.playState, pl.PLAYSTATE_FAST_FWD); assertEq(pl.playSpeed, 4, "by value");
+        \\pl.slowForward(1); assertEq(pl.playState, pl.PLAYSTATE_SLOW_FWD); assertEq(pl.playSpeed, 0.25, "by index");
+        \\assertThrows(function () { pl.fastForward(5); }, "HDDVD_E_ARGUMENT"); assertThrows(function () { pl.fastReverse(0); }, "HDDVD_E_ARGUMENT");
+        \\assertThrows(function () { pl.stepForward(); }, "HDDVD_E_INVALIDCALL");
+        \\pl.pause(); assertEq(pl.playSpeed, NaN);
         \\// Jumps and the bookmark.
         \\assertThrows(function () { t1.jump("00:02:00:00", false); }, "HDDVD_E_ARGUMENT");
         \\t1.jump("00:00:10:00", true); assertEq(Player.bookmark.title, t1); assertEq(Player.bookmark.elapsedTime, "00:00:01:10");
@@ -2606,7 +2676,7 @@ test "the Player API on a title" {
         \\var longKey = new Array(128).join("\u00e9"); gp.setValue(longKey, "v"); assertEq(gp.getValue(longKey), "v", "127 characters (254 bytes)"); gp.setValue(longKey, undefined);
         \\var scp = Player.standardContentPlayer; scp.setGPRM(3, 7); assertEq(scp.getGPRM(3), 7); assertThrows(function () { scp.setSPRM(0, 1); }, "HDDVD_E_ARGUMENT");
         \\assertThrows(function () { pl.pause(); scp.play(1, 1); }, "HDDVD_E_INVALIDCALL"); pl.play();
-        \\assertEq(Player.capabilities.audio.main.ddplus, 2); assertEq(Player.capabilities.playback.slowForward, false); assertEq(Player.capabilities.audio.hdmi, null);
+        \\assertEq(Player.capabilities.audio.main.ddplus, 2); assertEq(Player.capabilities.playback.slowForward, true); assertEq(Player.capabilities.audio.hdmi, null);
         \\assertEq(Player.secondaryVideoPlayer.playState, 3);
         \\Player.subtitle.visible = false; assertEq(Player.subtitle.visible, false);
         \\Player.menuLanguage = "ja"; assertEq(Player.menuLanguage, "ja");

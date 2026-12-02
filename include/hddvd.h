@@ -57,6 +57,8 @@ enum hddvd_out_kind {
     HDDVD_OUT_AUDIO = 5,    /* select main audio stream value (1-based: sub_stream_id & 7 == value - 1) */
     HDDVD_OUT_SUBTITLE = 6, /* sub-picture stream value, 0 none (the library draws subtitles itself) */
     HDDVD_OUT_MIX = 7,      /* layouts and levels below; value bit 0: the clip has a sub video, bit 1 a sub audio */
+    HDDVD_OUT_SPEED = 8,    /* play at value / 1000 times normal speed (1000: normal; forward only) */
+    HDDVD_OUT_STEP = 9,     /* from a pause, show the next (value 1) or previous (-1) frame */
 };
 
 /* A changeLayout: the video scaled by scale_n/scale_d with its origin at (x, y), showing crop (x, y, w, h) of
@@ -138,6 +140,10 @@ void hddvd_file_close(hddvd_file_t *f);
 #define HDDVD_VK_SKIP_PREV 0xC8
 #define HDDVD_VK_PLAY      0xFA
 #define HDDVD_VK_PAUSE     0xB3
+#define HDDVD_VK_FF        0xC1  /* fast forward: 2x, 4x, 8x, 16x, then normal */
+#define HDDVD_VK_SF        0xC3  /* slow forward: 1/2, 1/4, then normal */
+#define HDDVD_VK_STEP_NEXT 0xC5  /* pause, then a frame forward */
+#define HDDVD_VK_STEP_PREV 0xC6
 #define HDDVD_VK_A         0x70  /* A-D: 0x70-0x73; digits: '0'-'9' */
 
 #ifdef __cplusplus

@@ -58,6 +58,9 @@ pub const Command = union(enum) {
     pause: bool,
     /// Stops the player (Playlist.stop).
     stop,
+    /// Trick play: the speed of the Title Timeline (1: normal), a frame step forward (1) or back (-1).
+    speed: f64,
+    step: i8,
     /// The current tracks (Algorithm A1 and track selection): video, audio and subtitle track numbers.
     tracks: struct { video: ?u8, audio: ?u8, subtitle: ?u8 },
     subtitle_visible: bool,

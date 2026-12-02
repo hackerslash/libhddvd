@@ -33,6 +33,7 @@ const Uop = struct {
     const resume_op = 16;
     const button = 17;
     const still_off = 18;
+    const forward_scan = 8;
 };
 
 const no_end = std.math.maxInt(u32); // an HLI time of FFFFFFFF: through a still
@@ -65,6 +66,8 @@ pub const Standard = struct {
     /// A still in progress: until this time (µs), or -1 until the user ends it.
     still_until: ?i64 = null,
     paused: bool = false,
+    /// Trick play: the player's speed (1: normal).
+    speed: f64 = 1,
     stopped: bool = false,
 
     /// The highlight information on screen, and what has been read but not yet reached.
@@ -349,11 +352,32 @@ pub const Standard = struct {
             },
             keys.skip_next => if (s.vm.uopAllowed(Uop.next_pg, uop)) s.vm.nextProgram(),
             keys.skip_prev => if (s.vm.uopAllowed(Uop.prev_pg, uop)) s.vm.prevProgram(),
-            keys.pause => s.emit(.{ .pause = !s.paused }),
-            keys.play => if (s.paused) s.emit(.{ .pause = false }),
+            keys.pause => {
+                s.setSpeed(1);
+                s.emit(.{ .pause = !s.paused });
+            },
+            keys.play => {
+                s.setSpeed(1);
+                if (s.paused) s.emit(.{ .pause = false });
+            },
+            keys.ff, keys.sf => if (s.vm.uopAllowed(Uop.forward_scan, uop)) {
+                if (s.paused) s.emit(.{ .pause = false });
+                s.setSpeed(keys.nextSpeed(k == keys.ff, s.speed));
+            },
+            keys.step_next, keys.step_prev => {
+                s.setSpeed(1);
+                if (!s.paused) s.emit(.{ .pause = true });
+                s.emit(.{ .step = if (k == keys.step_next) 1 else -1 });
+            },
             else => {},
         }
         s.follow();
+    }
+
+    fn setSpeed(s: *Standard, x: f64) void {
+        if (s.speed == x) return;
+        s.speed = x;
+        s.emit(.{ .speed = x });
     }
 
     fn callMenu(s: *Standard, which: vm_mod.Menu) bool {

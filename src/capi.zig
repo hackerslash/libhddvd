@@ -24,7 +24,7 @@ pub const Options = extern struct {
     no_menus: c_int = 0,
 };
 
-pub const OutKind = enum(c_int) { play = 1, blank = 2, pause = 3, stop = 4, audio_stream = 5, subtitle_stream = 6, mix = 7 };
+pub const OutKind = enum(c_int) { play = 1, blank = 2, pause = 3, stop = 4, audio_stream = 5, subtitle_stream = 6, mix = 7, speed = 8, step = 9 };
 
 /// A changeLayout; scale_d 0: the default place.
 pub const Layout = extern struct { x: c_int, y: c_int, scale_n: c_int, scale_d: c_int, crop: [4]c_int };
@@ -196,6 +196,14 @@ export fn hddvd_take(h: *Handle, out: *Out) c_int {
             out.value = @intFromBool(on);
         },
         .stop => out.kind = @intFromEnum(OutKind.stop),
+        .speed => |x| {
+            out.kind = @intFromEnum(OutKind.speed);
+            out.value = @intFromFloat(@round(x * 1000));
+        },
+        .step => |d| {
+            out.kind = @intFromEnum(OutKind.step);
+            out.value = d;
+        },
         .audio_stream => |n| {
             out.kind = @intFromEnum(OutKind.audio_stream);
             out.value = n;
