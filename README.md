@@ -6,8 +6,9 @@ A C library that plays HD DVDs, menus included, in any media player: what libblu
 to DVD.
 
 The library reads the disc (an `.iso` image, a folder, or any image the host can read through a callback, such
-as one over the network), decrypts AACS discs, and runs HD DVD Advanced Content: the playlist, the Title Timeline
-and the disc's HDi applications (markup, scripts, animations, menu sounds, games). It tells the host's player
+as one over the network), decrypts AACS discs, and runs HD DVD Advanced Content (the playlist, the Title Timeline
+and the disc's HDi applications: markup, scripts, animations, menu sounds, games) and Standard Content (the
+`HVDVD_TS` navigation commands, button menus and sub-picture subtitles). It tells the host's player
 what to play: byte ranges of the disc's EVOB files, which are MPEG-2 program streams any FFmpeg-based player
 decodes. It draws the menus and subtitles into a graphics plane the host puts over the video, and gives the
 layouts and levels for picture-in-picture and commentary audio.
@@ -81,8 +82,7 @@ Based on the HD DVD specification from https://github.com/amp64/hddvd-docs. The 
 script APIs are implemented; a few details may differ, and where discs rely on a different behaviour than the
 spec describes, the library follows the discs. Not implemented yet:
 
-- Standard Content (`HVDVD_TS` IFO navigation): `hddvd_probe` reports such discs (2), `hddvd_open` does not play
-  them yet.
+- Standard Content: angles play the first angle only; karaoke and parental management are not implemented.
 - Timed layout changes land at once; the sub video's luma key is not applied.
 
 Advanced Content (HDi):

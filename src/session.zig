@@ -59,6 +59,36 @@ pub const Mix = struct {
     sub_gain: f32,
 };
 
+/// What the host shows of the disc's position (titles 0-based, -1 for none or the First Play title; times
+/// in frames of `fps`).
+pub const Info = struct {
+    title: c_int,
+    titles: c_int,
+    time: u64,
+    duration: u64,
+    fps: c_int,
+    chapter: c_int,
+    chapters: c_int,
+    width: c_int,
+    height: c_int,
+    stopped: bool,
+};
+
+/// The disc's file system (an image, a folder or the host's reader), decrypting an encrypted disc.
+pub fn openFs(ctx: *const sys.Ctx, path: ?[]const u8, reader: ?sys.Reader) !*vfs.Fs {
+    const fs = if (reader) |r| try vfs.Fs.openReader(gpa, ctx, r) else try vfs.Fs.open(gpa, ctx, path orelse return error.NotFound);
+    errdefer fs.close();
+    switch (aacsdisc.load(ctx, fs)) {
+        .none => {},
+        .keys => |k| fs.setKeys(k),
+        .missing => |why| {
+            aacsdisc.report(ctx, why);
+            return error.Encrypted;
+        },
+    }
+    return fs;
+}
+
 pub const Session = struct {
     ctx: sys.Ctx,
     fs: *vfs.Fs,
@@ -105,21 +135,11 @@ pub const Session = struct {
     res_tick: i64 = 0,
     out: std.ArrayList(Out) = .empty,
 
-    /// `menus` false: no applications run, and title 1 plays at once.
-    pub fn open(ctx: sys.Ctx, path: ?[]const u8, reader: ?sys.Reader, menus: bool) !*Session {
+    /// Takes `fs` (see `openFs`). `menus` false: no applications run, and title 1 plays at once.
+    pub fn open(ctx: sys.Ctx, fs: *vfs.Fs, menus: bool) !*Session {
         const s = try gpa.create(Session);
         errdefer gpa.destroy(s);
         s.ctx = ctx;
-        const fs = if (reader) |r| try vfs.Fs.openReader(gpa, &s.ctx, r) else try vfs.Fs.open(gpa, &s.ctx, path orelse return error.NotFound);
-        errdefer fs.close();
-        switch (aacsdisc.load(&s.ctx, fs)) {
-            .none => {},
-            .keys => |k| fs.setKeys(k),
-            .missing => |why| {
-                aacsdisc.report(&s.ctx, why);
-                return error.Encrypted;
-            },
-        }
         try s.load(fs);
         errdefer s.unload();
         s.side = .{ .acc = s.acc };
@@ -349,7 +369,7 @@ pub const Session = struct {
         const path = std.fmt.allocPrint(gpa, "HVDVD_TS/{s}", .{evob.name}) catch return false;
         defer gpa.free(path);
         const palette: [16]u32 = if (s.vti.attrOf(evob)) |a| a.hd_palette else @splat(0);
-        s.side.restart(s.fs.openFile(path) catch null, start, end, palette);
+        s.side.restart(if (s.fs.openFile(path)) |f| vfs.Evobs.one(f) catch null else |_| null, start, end, palette);
         s.pts = timeline.pts(span, tb, evob.start_ptm, t);
         s.emit(.{ .play = .{
             .evob = evob.name,
@@ -421,6 +441,33 @@ pub const Session = struct {
         s.eng.post(.{ .jump = s.time }) catch {};
     }
 
+    pub fn info(s: *const Session) Info {
+        const title = if (s.title) |i| &s.pl.titles[i] else if (s.pl.first_play) |*t| t else null;
+        return .{
+            .title = if (s.title) |i| @intCast(i) else -1,
+            .titles = @intCast(s.pl.titles.len),
+            .time = s.time,
+            .duration = if (title) |t| t.duration else 0,
+            .fps = @intCast(s.pl.time_base.fps()),
+            .chapter = if (title) |t| @intCast(t.chapterAt(s.time)) else 0,
+            .chapters = if (title) |t| @intCast(t.chapters.len) else 0,
+            .width = @intCast(s.pl.aperture_w),
+            .height = @intCast(s.pl.aperture_h),
+            .stopped = s.stopped,
+        };
+    }
+
+    /// Title time (frames) where chapter `n` (0-based) of the current title begins, or null.
+    pub fn chapterBegin(s: *const Session, n: usize) ?u64 {
+        const title = if (s.title) |i| &s.pl.titles[i] else return null;
+        if (n >= title.chapters.len) return null;
+        return title.chapters[n].begin;
+    }
+
+    pub fn openFile(s: *Session, rel: []const u8) !vfs.Evobs {
+        return vfs.Evobs.one(try s.fs.openFile(rel));
+    }
+
     /// The user's title choice (the host's title menu).
     pub fn playTitle(s: *Session, n: c_int, t: u64) void {
         if (n < 0 or n >= s.pl.titles.len) return;
@@ -451,7 +498,7 @@ pub const Session = struct {
         const r = s.eng.step(now, s.time);
         s.runCommands();
         s.fx.update(now, s, fxSettings);
-        const sub = if (s.span != null) s.side.drawUnder(null, s.pts) else 0;
+        const sub = if (s.span != null) s.side.drawUnder(null, s.pts, null) else 0;
         defer s.sub_drawn = sub;
         return r.redraw or sub != s.sub_drawn;
     }
@@ -467,7 +514,7 @@ pub const Session = struct {
         const f = s.frame orelse return null;
         s.eng.render(f);
         const graphics = f.occupied.count() > 0;
-        if (s.span != null and s.side.drawUnder(&f.canvas, s.pts) != 0) f.finish(); // so reset clears it too
+        if (s.span != null and s.side.drawUnder(&f.canvas, s.pts, null) != 0) f.finish(); // so reset clears it too
         return .{ .frame = f, .graphics = graphics };
     }
 

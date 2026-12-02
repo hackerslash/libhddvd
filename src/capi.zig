@@ -5,7 +5,7 @@ const std = @import("std");
 const sys = @import("sys.zig");
 const vfs = @import("vfs.zig");
 const session = @import("session.zig");
-const Session = session.Session;
+const Disc = @import("disc.zig").Disc;
 
 const gpa = std.heap.c_allocator;
 
@@ -74,7 +74,7 @@ pub const Info = extern struct {
 };
 
 const Handle = struct {
-    s: *Session,
+    d: Disc,
     ctx: sys.Ctx,
     lang: ?[:0]u8,
     keydb: ?[:0]u8,
@@ -109,13 +109,13 @@ export fn hddvd_probe(o: *const Options) c_int {
 
 export fn hddvd_open(o: *const Options) ?*Handle {
     const h = gpa.create(Handle) catch return null;
-    h.* = .{ .s = undefined, .ctx = undefined, .lang = null, .keydb = null };
+    h.* = .{ .d = undefined, .ctx = undefined, .lang = null, .keydb = null };
     h.lang = if (o.menu_language) |l| gpa.dupeSentinel(u8, std.mem.span(l), 0) catch null else null;
     h.keydb = if (o.keydb) |k| gpa.dupeSentinel(u8, std.mem.span(k), 0) catch null else null;
     h.ctx = ctxOf(o);
     h.ctx.menu_language = h.lang orelse "";
     h.ctx.keydb = if (h.keydb) |k| k else null;
-    h.s = Session.open(h.ctx, if (o.path) |p| std.mem.span(p) else null, readerOf(o), o.no_menus == 0) catch |err| {
+    h.d = Disc.open(&h.ctx, if (o.path) |p| std.mem.span(p) else null, readerOf(o), o.no_menus == 0) catch |err| {
         sys.log(&h.ctx, sys.MSG_ERR, @src(), "cannot open the disc (%s)", .{@errorName(err).ptr});
         if (h.lang) |l| gpa.free(l);
         if (h.keydb) |k| gpa.free(k);
@@ -127,7 +127,7 @@ export fn hddvd_open(o: *const Options) ?*Handle {
 
 export fn hddvd_close(h: *Handle) void {
     h.out.deinit(gpa);
-    h.s.close();
+    h.d.close();
     if (h.lang) |l| gpa.free(l);
     if (h.keydb) |k| gpa.free(k);
     gpa.destroy(h);
@@ -135,18 +135,18 @@ export fn hddvd_close(h: *Handle) void {
 
 /// Runs the engine; 1 if the graphics plane changed.
 export fn hddvd_step(h: *Handle) c_int {
-    return @intFromBool(h.s.step());
+    return @intFromBool(h.d.step());
 }
 
 /// Microseconds until the next `hddvd_step` is due.
 export fn hddvd_next_due(h: *Handle) i64 {
-    return @max(0, h.s.nextDue() - sys.nowUs());
+    return @max(0, h.d.nextDue() - sys.nowUs());
 }
 
 /// Copies the graphics plane (width x height, premultiplied BGRA) into `bgra` (stride in bytes). Returns 0 if
 /// nothing is visible, else bit 0 (anything visible) and bit 1 (the applications drew something: a menu).
 export fn hddvd_render(h: *Handle, bgra: [*]u8, stride: usize) c_int {
-    const r = h.s.render() orelse return 0;
+    const r = h.d.render() orelse return 0;
     const f = r.frame;
     const w = f.canvas.w;
     var any = false;
@@ -169,7 +169,7 @@ export fn hddvd_take(h: *Handle, out: *Out) c_int {
     if (h.next == h.out.items.len) {
         h.out.clearRetainingCapacity();
         h.next = 0;
-        h.s.takeOut(&h.out);
+        h.d.takeOut(&h.out);
         if (h.out.items.len == 0) return 0;
     }
     const o = h.out.items[h.next];
@@ -218,55 +218,54 @@ export fn hddvd_take(h: *Handle, out: *Out) c_int {
 }
 
 export fn hddvd_info(h: *Handle, out: *Info) void {
-    const s = h.s;
-    const title = if (s.title) |i| &s.pl.titles[i] else if (s.pl.first_play) |*t| t else null;
+    const i = h.d.info();
     out.* = .{
-        .title = if (s.title) |i| @intCast(i) else -1,
-        .titles = @intCast(s.pl.titles.len),
-        .time = s.time,
-        .duration = if (title) |t| t.duration else 0,
-        .fps = @intCast(s.pl.time_base.fps()),
-        .chapter = if (title) |t| @intCast(t.chapterAt(s.time)) else 0,
-        .chapters = if (title) |t| @intCast(t.chapters.len) else 0,
-        .width = @intCast(s.pl.aperture_w),
-        .height = @intCast(s.pl.aperture_h),
-        .stopped = @intFromBool(s.stopped),
+        .title = i.title,
+        .titles = i.titles,
+        .time = i.time,
+        .duration = i.duration,
+        .fps = i.fps,
+        .chapter = i.chapter,
+        .chapters = i.chapters,
+        .width = i.width,
+        .height = i.height,
+        .stopped = @intFromBool(i.stopped),
     };
 }
 
 /// The 90 kHz timestamp the host's player shows, of the EVOB it was last told to play.
 export fn hddvd_set_pts(h: *Handle, pts: u64) void {
-    h.s.setPts(pts);
+    h.d.setPts(pts);
 }
 
 export fn hddvd_play_ended(h: *Handle) void {
-    h.s.playEnded();
+    h.d.playEnded();
 }
 
 /// The host's volume (1.0 = 100 %) and mute, for the disc's effect sounds.
 export fn hddvd_set_volume(h: *Handle, volume: f32, muted: c_int) void {
-    h.s.setVolume(volume, muted != 0);
+    h.d.setVolume(volume, muted != 0);
 }
 
 export fn hddvd_set_paused(h: *Handle, on: c_int) void {
-    h.s.setPaused(on != 0);
+    h.d.setPaused(on != 0);
 }
 
 /// A user seek in the current title, in frames.
 export fn hddvd_seek(h: *Handle, frames: u64) void {
-    h.s.seek(frames);
+    h.d.seek(frames);
 }
 
 /// A remote control key (Annex V virtual key code): pressed and released.
 export fn hddvd_key(h: *Handle, vk: c_int) void {
-    h.s.post(.{ .key_down = @intCast(vk) });
-    h.s.post(.{ .key_up = @intCast(vk) });
+    h.d.post(.{ .key_down = @intCast(vk) });
+    h.d.post(.{ .key_up = @intCast(vk) });
 }
 
 /// The mouse, in aperture pixels: kind 0 move, 1 button down, 2 button up.
 export fn hddvd_mouse(h: *Handle, kind: c_int, x: c_int, y: c_int) void {
     const p: @import("adv/engine/engine.zig").Point = .{ .x = x, .y = y };
-    h.s.post(switch (kind) {
+    h.d.post(switch (kind) {
         1 => .{ .mouse_down = p },
         2 => .{ .mouse_up = p },
         else => .{ .mouse_move = p },
@@ -275,11 +274,12 @@ export fn hddvd_mouse(h: *Handle, kind: c_int, x: c_int, y: c_int) void {
 
 // ---- disc files, for the host's player ----------------------------------------------------------------------
 
-const File = struct { f: vfs.File, lock: sys.Mutex = .{} };
+const File = struct { f: vfs.Evobs, lock: sys.Mutex = .{} };
 
-/// Opens HVDVD_TS/<evob> (or any disc-relative path) of the session's disc, decrypted as it is read.
+/// Opens HVDVD_TS/<evob> (or any disc-relative path) of the session's disc, decrypted as it is read. On Standard
+/// Content, the first file of an EVOB set opens the whole set, as play instructions' offsets count.
 export fn hddvd_file_open(h: *Handle, rel: [*:0]const u8) ?*File {
-    const f = h.s.fs.openFile(std.mem.span(rel)) catch return null;
+    const f = h.d.openFile(std.mem.span(rel)) catch return null;
     const x = gpa.create(File) catch {
         var c = f;
         c.close();
@@ -307,13 +307,11 @@ export fn hddvd_file_close(f: *File) void {
 
 /// Title time (frames) where chapter `n` (0-based) of the current title begins, or -1.
 export fn hddvd_chapter_begin(h: *Handle, n: c_int) i64 {
-    const s = h.s;
-    const title = if (s.title) |i| &s.pl.titles[i] else return -1;
-    if (n < 0 or n >= title.chapters.len) return -1;
-    return @intCast(title.chapters[@intCast(n)].begin);
+    if (n < 0) return -1;
+    return @intCast(h.d.chapterBegin(@intCast(n)) orelse return -1);
 }
 
-/// Plays title `n` (0-based index into the playlist's titles) from frame `frames`.
+/// Plays title `n` (0-based index into the disc's titles) from frame `frames`.
 export fn hddvd_play_title(h: *Handle, n: c_int, frames: u64) void {
-    h.s.playTitle(n, frames);
+    h.d.playTitle(n, frames);
 }

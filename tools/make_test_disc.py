@@ -103,7 +103,7 @@ def encode(ffmpeg, segments, font, work, name):
         ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-filter_complex", ";".join(graph),
         "-map", "[v]", "-frames:v", str(total), "-c:v", "mpeg2video", "-pix_fmt", "yuv420p",
         "-b:v", "4M", "-maxrate", "15M", "-bufsize", "9781248", "-g", str(GOP), "-bf", "2",
-        "-sc_threshold", "1000000000", "-flags", "+cgop+ilme+ildct", "-mpv_flags", "+strict_gop", "-top", "1", "-aspect", "16:9",
+        "-sc_threshold", "1000000000", "-flags", "+cgop+ilme+ildct", "-mpv_flags", "+strict_gop", "-field_order", "tt", "-aspect", "16:9",
         "-f", "mpeg2video", m2v,
         "-map", "[a]", "-c:a", "ac3", "-b:a", "192k", "-f", "ac3", ac3,
     ]

@@ -21,7 +21,7 @@ extern "C" {
 #endif
 
 #define HDDVD_VERSION_MAJOR 0
-#define HDDVD_VERSION_MINOR 1
+#define HDDVD_VERSION_MINOR 2
 #define HDDVD_VERSION_PATCH 0
 
 #define HDDVD_LOG_INFO 0
@@ -46,7 +46,7 @@ typedef struct {
     const char *menu_language; /* ISO 639-1, NULL: the disc's default */
     const char *keydb;         /* KEYDB.cfg for AACS discs, NULL: libaacs's usual locations */
     int trust_content;         /* nonzero: Advanced Content may use the network and a streaming buffer */
-    int no_menus;              /* nonzero: no applications run; title 1 plays at once */
+    int no_menus;              /* nonzero: no menus; the main title plays at once */
 } hddvd_options_t;
 
 enum hddvd_out_kind {

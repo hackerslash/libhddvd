@@ -59,7 +59,7 @@ pub fn build(b: *std.Build) void {
     const capi = b.addLibrary(.{
         .name = "hddvd",
         .linkage = .dynamic,
-        .version = .{ .major = 0, .minor = 1, .patch = 0 },
+        .version = .{ .major = 0, .minor = 2, .patch = 0 },
         .root_module = coreModule(b, "src/capi.zig", target, optimize, stb_c, stb_dir, qjs, alsa_include),
     });
     capi.root_module.strip = strip;
@@ -73,7 +73,7 @@ pub fn build(b: *std.Build) void {
         \\
         \\Name: libhddvd
         \\Description: HD DVD playback, menus included
-        \\Version: 0.1.0
+        \\Version: 0.2.0
         \\Libs: -L${libdir} -lhddvd
         \\Cflags: -I${includedir}
         \\

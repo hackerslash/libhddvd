@@ -308,3 +308,63 @@ pub const File = struct {
         c.scrambled = p.scrambled;
     }
 };
+
+/// Files read as one: an EVOBS split over several files (or a single file).
+pub const Evobs = struct {
+    gpa: std.mem.Allocator,
+    files: []File,
+    size: u64,
+
+    pub fn open(fs: *Fs, rels: []const []const u8) Error!Evobs {
+        const files = try fs.gpa.alloc(File, rels.len);
+        var n: usize = 0;
+        errdefer {
+            for (files[0..n]) |*f| f.close();
+            fs.gpa.free(files);
+        }
+        var size: u64 = 0;
+        for (rels) |rel| {
+            files[n] = try fs.openFile(rel);
+            size += files[n].size;
+            n += 1;
+        }
+        return .{ .gpa = fs.gpa, .files = files, .size = size };
+    }
+
+    /// `f` (taken) alone.
+    pub fn one(f: File) Error!Evobs {
+        var x = f;
+        const files = x.fs.gpa.alloc(File, 1) catch |err| {
+            x.close();
+            return err;
+        };
+        files[0] = x;
+        return .{ .gpa = x.fs.gpa, .files = files, .size = x.size };
+    }
+
+    pub fn close(e: *Evobs) void {
+        for (e.files) |*f| f.close();
+        e.gpa.free(e.files);
+    }
+
+    /// Reads up to buf.len bytes at offset across the files (short only at the end), decrypted.
+    pub fn pread(e: *Evobs, offset: u64, buf: []u8) Error!usize {
+        var done: usize = 0;
+        var base: u64 = 0;
+        for (e.files, 0..) |*f, i| {
+            const at = offset + done;
+            if (done == buf.len) break;
+            if (at >= base + f.size) {
+                base += f.size;
+                continue;
+            }
+            const rel = at - base;
+            if (rel == 0 and i > 0) f.continueFrom(&e.files[i - 1]);
+            const n = try f.pread(rel, buf[done..][0..@intCast(@min(buf.len - done, f.size - rel))]);
+            done += n;
+            if (n == 0) break;
+            base += f.size;
+        }
+        return done;
+    }
+};

@@ -1,10 +1,10 @@
 //! hddvd-render <disc> <outdir> <action>...: plays a disc headless, in real time, with a pretend video player
 //! that shows whatever it is told to at the speed of the clock, and saves the graphics plane (over grey) as
-//! PPM files. Actions are <seconds>:<what>, what being shot, menu, up, down, left, right, enter, esc or seek=<frames>.
+//! PPM files. Actions are <seconds>:<what>, what being shot, menu, top, next, up, down, left, right, enter, esc, sub=<track> or seek=<frames>.
 
 const std = @import("std");
 const hddvd = @import("hddvd");
-const Session = hddvd.session.Session;
+const Disc = hddvd.disc.Disc;
 const keys = hddvd.session.keys;
 const sys = hddvd.sys;
 
@@ -15,7 +15,8 @@ fn logCb(_: ?*anyopaque, level: c_int, msg: [*:0]const u8) callconv(.c) void {
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len < 3) return error.Usage;
-    const s = try Session.open(.{ .log_fn = logCb }, args[1], null, !std.mem.eql(u8, std.mem.span(std.c.getenv("NOMENUS") orelse ""), "1"));
+    const ctx: sys.Ctx = .{ .log_fn = logCb };
+    const s = try Disc.open(&ctx, args[1], null, !std.mem.eql(u8, std.mem.span(std.c.getenv("NOMENUS") orelse ""), "1"));
     defer s.close();
     const t0 = sys.nowUs();
     var play_at: i64 = t0;
@@ -31,10 +32,12 @@ pub fn main(init: std.process.Init) !void {
         if (now >= at) {
             next_action += 1;
             const what = a[colon + 1 ..];
-            const key: ?u8 = if (std.mem.eql(u8, what, "menu")) keys.menu else if (std.mem.eql(u8, what, "up")) keys.up else if (std.mem.eql(u8, what, "down")) keys.down else if (std.mem.eql(u8, what, "left")) keys.left else if (std.mem.eql(u8, what, "right")) keys.right else if (std.mem.eql(u8, what, "enter")) keys.enter else if (std.mem.eql(u8, what, "esc")) keys.esc else null;
+            const key: ?u8 = if (std.mem.eql(u8, what, "menu")) keys.menu else if (std.mem.eql(u8, what, "top")) keys.top_menu else if (std.mem.eql(u8, what, "next")) keys.skip_next else if (std.mem.eql(u8, what, "up")) keys.up else if (std.mem.eql(u8, what, "down")) keys.down else if (std.mem.eql(u8, what, "left")) keys.left else if (std.mem.eql(u8, what, "right")) keys.right else if (std.mem.eql(u8, what, "enter")) keys.enter else if (std.mem.eql(u8, what, "esc")) keys.esc else null;
             if (key) |k| {
                 s.post(.{ .key_down = k });
                 s.post(.{ .key_up = k });
+            } else if (std.mem.startsWith(u8, what, "sub=")) {
+                s.post(.{ .user_subtitle = try std.fmt.parseInt(u8, what[4..], 10) });
             } else if (std.mem.startsWith(u8, what, "seek=")) {
                 s.seek(try std.fmt.parseInt(u64, what[5..], 10));
             } else if (std.mem.eql(u8, what, "shot")) {
@@ -42,7 +45,8 @@ pub fn main(init: std.process.Init) !void {
                 const path = try std.fmt.allocPrint(init.arena.allocator(), "{s}/shot{d}.ppm", .{ args[2], shot });
                 shot += 1;
                 try writePpm(init.io, path, f.canvas.w, f.canvas.h, f.canvas.px);
-                std.debug.print("== {s} at title time {d}\n", .{ path, s.time });
+                const i = s.info();
+                std.debug.print("== {s} at title {d} time {d} chapter {d}/{d}\n", .{ path, i.title, i.time, i.chapter, i.chapters });
             }
         }
         if (play_pts) |pts| s.setPts(pts + @as(u64, @intCast(now - play_at)) * 9 / 100);
@@ -57,6 +61,10 @@ pub fn main(init: std.process.Init) !void {
                 },
                 .blank => |b| {
                     std.debug.print("== blank at frame {d}\n", .{b.time});
+                    play_pts = null;
+                },
+                .stop => {
+                    std.debug.print("== stop\n", .{});
                     play_pts = null;
                 },
                 else => std.debug.print("== {any}\n", .{o}),
