@@ -3,17 +3,21 @@
 [![libhddvd](https://github.com/hackerslash/libhddvd/actions/workflows/lib.yml/badge.svg)](https://github.com/hackerslash/libhddvd/actions/workflows/lib.yml)
 
 A C library that plays HD DVDs, menus included, in any media player: what libbluray is to Blu-ray and libdvdnav
-to DVD.
+to DVD. It has no player dependency; [isoplay](https://github.com/hackerslash/isoplay) uses it with mpv.
 
-The library reads the disc (an `.iso` image, a folder, or any image the host can read through a callback, such
-as one over the network), decrypts AACS discs, and runs HD DVD Advanced Content (the playlist, the Title Timeline
-and the disc's HDi applications: markup, scripts, animations, menu sounds, games) and Standard Content (the
-`HVDVD_TS` navigation commands, button menus and sub-picture subtitles). It tells the host's player
-what to play: byte ranges of the disc's EVOB files, which are MPEG-2 program streams any FFmpeg-based player
-decodes. It draws the menus and subtitles into a graphics plane the host puts over the video, and gives the
-layouts and levels for picture-in-picture and commentary audio.
+## What it plays
 
-It has no dependency on any player; [isoplay](https://github.com/hackerslash/isoplay) uses it with mpv.
+- **Advanced Content (HDi)**, the interactive menus of most studio discs: the playlist and Title Timeline,
+  markup, scripts, animations, menu sounds, games, picture-in-picture and commentary audio, and what discs save
+  (kept between sessions).
+- **Standard Content**, the DVD-style discs: navigation commands, button menus, stills, angle blocks and
+  sub-picture subtitles.
+- **Encrypted (AACS) discs**, with the disc's key in a `KEYDB.cfg`.
+- From an `.iso`, a disc folder, or any image the host reads through a callback (over the network, say).
+
+The host's player gets byte ranges of the disc's EVOB files (MPEG-2 program streams FFmpeg decodes) and a
+graphics plane with the menus and subtitles to put over the video. Track menus, trick play (fast forward, slow
+motion, frame steps) and angles go through the same API.
 
 ## Use
 
@@ -33,130 +37,47 @@ for (;;) {
 }
 ```
 
-The whole API is in [`include/hddvd.h`](include/hddvd.h); [`examples/play.c`](examples/play.c) is a complete
-program:
-
-```sh
-cc examples/play.c $(pkg-config --cflags --libs libhddvd) -o play && ./play disc.iso
-```
-
-Remote control keys go in with `hddvd_key` (Annex V key codes, `HDDVD_VK_*`), the mouse with `hddvd_mouse`. The
-host reads disc files through `hddvd_file_*`, which decrypt as they read. For a track menu, `hddvd_tracks` lists
-the audio and subtitle streams of what plays (and, in a Standard Content angle block, its angles), and
-`hddvd_select` picks one the way the disc's own menus do.
+The whole API is in [`include/hddvd.h`](include/hddvd.h): keys (`hddvd_key`, Annex V codes) and the mouse
+(`hddvd_mouse`), disc files (`hddvd_file_*`, decrypted as they are read), and the track menu (`hddvd_tracks`,
+`hddvd_select`). [`examples/play.c`](examples/play.c) is a complete program.
 
 ## Build
 
-With [Zig](https://ziglang.org) 0.17:
+With [Zig](https://ziglang.org) 0.17 (Linux also needs `libasound2-dev`):
 
 ```sh
 zig build                                   # zig-out/lib, zig-out/include/hddvd.h, zig-out/lib/pkgconfig
 zig build -Dtarget=x86_64-windows-gnu       # hddvd.dll
 zig build test                              # unit tests
 zig build render                            # hddvd-render: plays a disc headless, saves the menus as images
+python3 tools/make_test_disc.py OUT         # small Standard and Advanced Content test discs (needs ffmpeg)
 ```
 
-`tools/make_test_disc.py OUT` writes a small Standard Content and an Advanced Content test disc (needs ffmpeg).
-The Standard Content intro is a menu: two buttons, Play (the feature) and Replay, held on a still until one is
-pressed. The feature's chapter 2 is an angle block of two angles.
+Builds for macOS, Windows and Linux are attached to each [release](https://github.com/hackerslash/libhddvd/releases).
 
-Linux needs `libasound2-dev` (menu sounds). Builds for macOS, Windows and Linux are attached to each
-[release](https://github.com/hackerslash/libhddvd/releases).
+## Notes
 
-## Encrypted discs
+- **Keys**: `KEYDB.cfg` in the libaacs format, at `hddvd_options_t.keydb` or where libaacs looks
+  (`~/.config/aacs/`, `~/Library/Preferences/aacs/` on macOS, `%APPDATA%\aacs\` on Windows). When the key is
+  missing, `hddvd_open` fails and the log names the disc ID.
+- **Saved data** goes to `storage.bin` under `~/Library/Application Support/libhddvd/`, `%APPDATA%\libhddvd\` or
+  `$XDG_DATA_HOME/libhddvd/`; `HDDVD_STORAGE` names another file.
+- **Trust**: Advanced Content is untrusted by default (no network, no script diagnostics); set `trust_content`
+  only for content you trust. Disc signatures are not verified.
+- `HDDVD_TRACE=1` logs every exception a disc's scripts throw.
 
-AACS discs need the disc's key in a key database, `KEYDB.cfg` (the libaacs format: one line per disc,
-`<disc ID> = <title> | V | <volume unique key>`), at `hddvd_options_t.keydb` or where libaacs looks:
+## Not supported
 
-| System | Location |
-|---|---|
-| macOS | `~/Library/Preferences/aacs/KEYDB.cfg` or `~/.config/aacs/KEYDB.cfg` |
-| Windows | `%APPDATA%\aacs\KEYDB.cfg` |
-| Linux | `~/.config/aacs/KEYDB.cfg` |
+- Network features (U-Control online content, streamed video, cookies): scripts see an offline player.
+- Advanced Subtitles (the HDi text format; sub-picture subtitles play), reverse trick play, video capture and
+  image scaling, markup audio objects, full Restricted Mode, secondary video started by script or with
+  `sync="none"`, timed layout transitions and the sub video's luma key, and Standard Content started from HDi.
+- Standard Content: interleaved (seamless) angle blocks play all angles mixed; karaoke, parental management.
+- AACS without a key database (drive or device keys), segment keys, recordable discs.
 
-When the key is missing, `hddvd_open` fails and the log names the disc ID to look for.
-
-## Trick play
-
-Forward only. The remote's `HDDVD_VK_FF` steps through 2×, 4×, 8× and 16×, `HDDVD_VK_SF` through ½× and ¼×,
-each then back to normal; `HDDVD_VK_STEP_NEXT` / `HDDVD_VK_STEP_PREV` pause and show the next or previous frame.
-Discs can catch these keys, or call `Playlist.fastForward`, `slowForward` and `stepForward` / `stepBackward`
-themselves; Standard Content discs that prohibit scanning ignore them. Either way the host is told through
-`hddvd_take`:
-
-- `HDDVD_OUT_SPEED`: play at `value / 1000` times normal speed (1000: normal again);
-- `HDDVD_OUT_STEP`: from a pause, show the next (`value` 1) or previous (-1) frame.
-
-Play and Pause return to normal speed (on Advanced Content discs, a new title too). Reverse speeds are not offered.
-
-## Persistent storage
-
-What discs save (game scores, bookmarks, settings) is kept between sessions in one file:
-`~/Library/Application Support/libhddvd/storage.bin` on macOS, `%APPDATA%\libhddvd\storage.bin` on Windows,
-`$XDG_DATA_HOME/libhddvd/storage.bin` (or `~/.local/share/...`) elsewhere. `HDDVD_STORAGE` names another file.
-
-## Debugging
-
-`HDDVD_TRACE=1` logs every exception the disc's scripts throw, caught or not.
-
-## Content trust
-
-Advanced Content is untrusted by default. Disc, File Cache and in-memory session storage are available. Network
-downloads and script diagnostics are disabled, and playlists requesting a streaming buffer are rejected; set
-`trust_content` only for content you trust. Disc signatures are not verified.
-
-## Spec coverage
-
-Based on the HD DVD specification from https://github.com/amp64/hddvd-docs. The navigation, markup, timing and
-script APIs are implemented; a few details may differ, and where discs rely on a different behaviour than the
-spec describes, the library follows the discs. Not implemented yet:
-
-- Standard Content: angle blocks whose angles are interleaved (seamless angle change) play as stored, all angles
-  mixed; karaoke and parental management are not implemented.
-- Timed layout changes land at once; the sub video's luma key is not applied.
-
-Advanced Content (HDi):
-
-- Network: HTTP requests, network data sources, streamed secondary video and cookies (Annex Y). Scripts see an
-  offline player.
-- Advanced Subtitles.
-- Playing Standard Content from Advanced Content (`StandardContentPlayer.play` does nothing).
-- Secondary video played from a file by script (`SecondaryVideoPlayer.play`), and clips with `sync="none"`.
-- Reverse trick play (fast and slow reverse): forward speeds, slow motion and frame steps both ways do play.
-- Video capture (`MainVideo.capture`) and image scaling (`changeImageSize`).
-- The markup audio object (`audio/x-wav` objects in a page).
-- Full Restricted Mode (Annex X), including signature authentication and read-only arbitrary XML documents.
-  Network resource access is restricted by default; see `trust_content`.
-
-Decryption (AACS):
-
-- Segment and sequence keys, and audio-only title keys (no known disc uses them).
-- Keys from a drive or device keys: a key database (`KEYDB.cfg`) is required.
-- Recordable discs (UDF VAT or sparable partitions).
-
-### Differences from the spec
-
-Where discs were authored against players that behave differently from the specification, the library follows
-the discs:
-
-- `Chapter.number`, and the chapter event's `oldValue`/`newValue`, count from 0 (the chapter's index in
-  `Title.chapters`). The spec numbers chapters from 1.
-- An application's scripts run as one program, in manifest order, rather than as separate scripts: a script may
-  use a variable that a later one declares.
-- An explicit `navUp`/`navDown`/… of `none` blocks that direction; the spec treats `none` like an unset value.
-- `getProperty("backgroundImage")` returns absolute URIs, not the URI as written.
-- `changeLayout`'s crop rectangle applies to the scaled video.
-- Scripts may use `arguments` and `caller` on functions, which older script engines provided.
-- Playlists and markup are parsed leniently (for example integers where the spec has booleans).
-- Boolean arguments of DOM methods (`useCapture`, `deep`…) default to false when missing; the spec's argument
-  rules would throw.
-- `document.createElement` on a page creates an element in the page's namespace, so it is laid out.
-- A scheduled event exactly at the time a jump or a title starts from does not fire (discs resume at the time an
-  event fired and would get it again); one at 00:00:00:00 fires when a title starts from its beginning.
-- A title's first track events go only to the applications running before the title began.
-- An `application_end` sent because the title ended or a jump left it cannot be cancelled: the title has already
-  changed.
-- `dispatchEvent` always returns true: events reach each application later, as queued work items.
+Built from the HD DVD specification at [amp64/hddvd-docs](https://github.com/amp64/hddvd-docs); where discs
+rely on players that behave differently, the library follows the discs
+([details](docs/spec-differences.md)).
 
 ## Credits
 
