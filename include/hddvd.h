@@ -108,6 +108,17 @@ int hddvd_render(hddvd_t *h, void *bgra, size_t stride);
 int hddvd_take(hddvd_t *h, hddvd_out_t *out);
 void hddvd_info(hddvd_t *h, hddvd_info_t *out);
 
+/* An audio or subtitle stream of what plays, for a track menu. */
+typedef struct {
+    int kind;             /* HDDVD_OUT_AUDIO or HDDVD_OUT_SUBTITLE */
+    int stream;           /* as those outputs number it */
+    char lang[4];         /* ISO 639-1, "" if unknown */
+    char description[64]; /* the disc's own name for it, "" if none */
+} hddvd_track_t;
+/* Up to max of them, for the current clip (Advanced Content) or title set (Standard Content, in a title).
+ * Returns how many; they change with each HDDVD_OUT_PLAY. */
+int hddvd_tracks(hddvd_t *h, hddvd_track_t *out, int max);
+
 /* What the host's player is doing. */
 void hddvd_set_pts(hddvd_t *h, uint64_t pts);  /* 90 kHz timestamp shown, of the EVOB last played */
 void hddvd_play_ended(hddvd_t *h);

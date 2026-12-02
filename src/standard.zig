@@ -374,6 +374,29 @@ pub const Standard = struct {
         s.follow();
     }
 
+    /// The title set's audio and sub-picture streams with their languages (in a title; none in menus).
+    pub fn trackList(s: *const Standard, out: []session.Track) usize {
+        if (s.vm.domain != .tt) return 0;
+        const vts = s.vm.vts() orelse return 0;
+        var n: usize = 0;
+        for (vts.audio_lang[0..vts.n_audio], 0..) |*l, i| {
+            if (n == out.len) break;
+            out[n] = .{ .subtitle = false, .stream = @intCast(i + 1), .lang = langOf(l) };
+            n += 1;
+        }
+        for (vts.subp_lang[0..vts.n_subp], 0..) |*l, i| {
+            if (n == out.len) break;
+            out[n] = .{ .subtitle = true, .stream = @intCast(i + 1), .lang = langOf(l) };
+            n += 1;
+        }
+        return n;
+    }
+
+    /// A stream attribute's language code (two letters in a big-endian u16), or zeros.
+    fn langOf(l: *const u16) [2]u8 {
+        return if (l.* == 0 or l.* == 0xffff) @splat(0) else .{ @intCast(l.* >> 8), @truncate(l.*) };
+    }
+
     fn setSpeed(s: *Standard, x: f64) void {
         if (s.speed == x) return;
         s.speed = x;

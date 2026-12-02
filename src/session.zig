@@ -48,6 +48,19 @@ pub const Out = union(enum) {
     step: i8,
 };
 
+/// An audio or subtitle stream of what plays, for the host's track menu. `stream` is as `Out.audio_stream` and
+/// `Out.subtitle_stream` number it; `lang` an ISO 639-1 code, or zeros.
+pub const Track = struct {
+    subtitle: bool,
+    stream: u8,
+    lang: [2]u8 = @splat(0),
+    description: []const u8 = "",
+
+    pub fn langOf(code: []const u8) [2]u8 {
+        return if (code.len >= 2) code[0..2].* else @splat(0);
+    }
+};
+
 /// A changeLayout: `scale` null places the main video fitted, the sub video at its own size, centred.
 pub const Layout = struct { x: i32 = 0, y: i32 = 0, scale: ?[2]u8 = null, crop: [4]u32 = @splat(0) };
 
@@ -683,6 +696,31 @@ pub const Session = struct {
     fn audioStream(s: *const Session, track: u8) ?u8 {
         const span = s.span orelse return null;
         for (span.clip.audio) |a| if (a.track == track) return a.stream;
+        return null;
+    }
+
+    /// The current clip's audio and subtitle tracks, with the language and description the title gives them.
+    pub fn trackList(s: *const Session, out: []Track) usize {
+        const span = s.span orelse return 0;
+        const title = s.curTitle() orelse return 0;
+        var n: usize = 0;
+        for (span.clip.audio) |a| {
+            if (n == out.len) break;
+            const nav = navTrack(title.audio_nav, a.track);
+            out[n] = .{ .subtitle = false, .stream = a.stream, .lang = Track.langOf(if (nav) |v| v.langcode else ""), .description = if (nav != null and nav.?.description.len > 0) nav.?.description else a.description };
+            n += 1;
+        }
+        for (span.clip.subtitle) |st| {
+            if (n == out.len) break;
+            const nav = navTrack(title.subtitle_nav, st.track);
+            out[n] = .{ .subtitle = true, .stream = s.subtitleStream(st.track) orelse continue, .lang = Track.langOf(if (nav) |v| v.langcode else ""), .description = if (nav != null and nav.?.description.len > 0) nav.?.description else st.description };
+            n += 1;
+        }
+        return n;
+    }
+
+    fn navTrack(list: []const xpl.NavTrack, track: u8) ?xpl.NavTrack {
+        for (list) |v| if (v.track == track) return v;
         return null;
     }
 

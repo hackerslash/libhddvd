@@ -65,6 +65,12 @@ pub const Disc = union(enum) {
         };
     }
 
+    pub fn trackList(d: Disc, out: []session.Track) usize {
+        return switch (d) {
+            inline else => |s| s.trackList(out),
+        };
+    }
+
     pub fn setPts(d: Disc, pts: u64) void {
         switch (d) {
             inline else => |s| s.setPts(pts),

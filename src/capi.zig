@@ -241,6 +241,21 @@ export fn hddvd_info(h: *Handle, out: *Info) void {
     };
 }
 
+pub const Track = extern struct { kind: c_int, stream: c_int, lang: [4]u8, description: [64]u8 };
+
+/// The audio and subtitle streams of what plays, with their languages: up to `max`, returns how many.
+export fn hddvd_tracks(h: *Handle, out: [*]Track, max: c_int) c_int {
+    var buf: [64]session.Track = undefined;
+    const n = h.d.trackList(buf[0..@min(buf.len, @as(usize, @intCast(@max(0, max))))]);
+    for (buf[0..n], out) |t, *o| {
+        o.* = .{ .kind = @intFromEnum(if (t.subtitle) OutKind.subtitle_stream else OutKind.audio_stream), .stream = t.stream, .lang = @splat(0), .description = @splat(0) };
+        if (t.lang[0] != 0) o.lang[0..2].* = t.lang;
+        const d = @min(t.description.len, o.description.len - 1);
+        @memcpy(o.description[0..d], t.description[0..d]);
+    }
+    return @intCast(n);
+}
+
 /// The 90 kHz timestamp the host's player shows, of the EVOB it was last told to play.
 export fn hddvd_set_pts(h: *Handle, pts: u64) void {
     h.d.setPts(pts);
