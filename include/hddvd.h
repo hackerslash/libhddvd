@@ -1,5 +1,5 @@
 /*
- * libhddvd: HD DVD playback, menus included, for any media player.
+ * libhddvd-isoplay: HD DVD playback, menus included, for any media player.
  *
  * The library runs the disc (its playlist, Title Timeline and HDi applications) and tells the host's player
  * what to play: byte ranges of EVOB files (MPEG-2 program streams the player's own demuxer and decoders play),
@@ -22,7 +22,7 @@ extern "C" {
 
 #define HDDVD_VERSION_MAJOR 0
 #define HDDVD_VERSION_MINOR 3
-#define HDDVD_VERSION_PATCH 1
+#define HDDVD_VERSION_PATCH 2
 
 #define HDDVD_LOG_INFO 0
 #define HDDVD_LOG_ERR  1

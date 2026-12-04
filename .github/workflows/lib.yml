@@ -1,4 +1,4 @@
-name: libhddvd
+name: libhddvd-isoplay
 
 on:
   push:
@@ -19,10 +19,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, target: native, file: lib/libhddvd.so, asset: libhddvd-linux-x86_64.so, test: true }
-          - { os: ubuntu-24.04, target: x86_64-windows-gnu, file: bin/hddvd.dll, asset: hddvd-windows-x86_64.dll }
-          - { os: macos-latest, target: aarch64-macos, file: lib/libhddvd.dylib, asset: libhddvd-macos-arm64.dylib, test: true }
-          - { os: macos-latest, target: x86_64-macos, file: lib/libhddvd.dylib, asset: libhddvd-macos-x86_64.dylib }
+          - { os: ubuntu-24.04, target: native, file: lib/libhddvd-isoplay.so, asset: libhddvd-isoplay-linux-x86_64.so, test: true }
+          - { os: ubuntu-24.04, target: x86_64-windows-gnu, file: bin/hddvd-isoplay.dll, asset: hddvd-isoplay-windows-x86_64.dll }
+          - { os: macos-latest, target: aarch64-macos, file: lib/libhddvd-isoplay.dylib, asset: libhddvd-isoplay-macos-arm64.dylib, test: true }
+          - { os: macos-latest, target: x86_64-macos, file: lib/libhddvd-isoplay.dylib, asset: libhddvd-isoplay-macos-x86_64.dylib }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

@@ -1,6 +1,6 @@
 # Third-party notices
 
-libhddvd is LGPL-2.1-or-later (LICENSE). Credit to the authors of vlc-hddvd
+libhddvd-isoplay is LGPL-2.1-or-later (LICENSE). Credit to the authors of vlc-hddvd
 (https://github.com/chubiduwa/vlc-hddvd, LGPL-2.1-or-later), whose HD DVD code it includes; the git history
 records every change and its date.
 

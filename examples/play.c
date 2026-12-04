@@ -1,12 +1,12 @@
 /* Opens a disc and prints what the library asks the player to do for a few seconds.
- *   cc examples/play.c $(pkg-config --cflags --libs libhddvd) -o play && ./play disc.iso */
+ *   cc examples/play.c $(pkg-config --cflags --libs libhddvd-isoplay) -o play && ./play disc.iso */
 #include <hddvd.h>
 #include <stdio.h>
 #include <unistd.h>
 
 static void on_log(void *ctx, int level, const char *msg) {
     (void)ctx;
-    if (level <= HDDVD_LOG_WARN) fprintf(stderr, "libhddvd: %s\n", msg);
+    if (level <= HDDVD_LOG_WARN) fprintf(stderr, "libhddvd-isoplay: %s\n", msg);
 }
 
 int main(int argc, char **argv) {

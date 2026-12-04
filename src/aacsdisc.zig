@@ -17,7 +17,7 @@ const gpa = std.heap.c_allocator;
 const log = sys.log;
 
 /// Where the README explains how to play encrypted discs.
-const help_url = "https://github.com/hackerslash/libhddvd#encrypted-discs";
+const help_url = "https://github.com/hackerslash/libhddvd-isoplay#encrypted-discs";
 
 /// Why an encrypted disc has no keys.
 pub const Missing = union(enum) {

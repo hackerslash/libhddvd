@@ -1,6 +1,6 @@
-//! Builds libhddvd (hddvd.dll, libhddvd.{dylib,so}): HD DVD playback, menus included, for any player.
+//! Builds libhddvd-isoplay (hddvd-isoplay.dll, libhddvd-isoplay.{dylib,so}): HD DVD playback, menus included, for any player.
 //!
-//!   zig build                                   # native: lib/, include/hddvd.h, lib/pkgconfig/libhddvd.pc
+//!   zig build                                   # native: lib/, include/hddvd.h, lib/pkgconfig/libhddvd-isoplay.pc
 //!   zig build -Dtarget=x86_64-windows-gnu       # Windows x64 DLL
 //!   zig build -Dtarget=x86_64-macos             # Intel Mac
 //!   zig build test                              # unit tests
@@ -57,28 +57,28 @@ pub fn build(b: *std.Build) void {
     // (tools/render.zig).
     const core = coreModule(b, "src/lib.zig", target, optimize, stb_c, stb_dir, qjs, alsa_include);
     const capi = b.addLibrary(.{
-        .name = "hddvd",
+        .name = "hddvd-isoplay",
         .linkage = .dynamic,
-        .version = .{ .major = 0, .minor = 3, .patch = 1 },
+        .version = .{ .major = 0, .minor = 3, .patch = 2 },
         .root_module = coreModule(b, "src/capi.zig", target, optimize, stb_c, stb_dir, qjs, alsa_include),
     });
     capi.root_module.strip = strip;
-    const lib_step = b.step("lib", "Build libhddvd, its header and pkg-config file");
+    const lib_step = b.step("lib", "Build libhddvd-isoplay, its header and pkg-config file");
     lib_step.dependOn(&b.addInstallArtifact(capi, .{}).step);
     lib_step.dependOn(&b.addInstallHeaderFile(b.path("include/hddvd.h"), "hddvd.h").step);
-    const pc = b.addWriteFiles().add("libhddvd.pc",
+    const pc = b.addWriteFiles().add("libhddvd-isoplay.pc",
         \\prefix=${pcfiledir}/../..
         \\libdir=${prefix}/lib
         \\includedir=${prefix}/include
         \\
-        \\Name: libhddvd
+        \\Name: libhddvd-isoplay
         \\Description: HD DVD playback, menus included
-        \\Version: 0.3.0
-        \\Libs: -L${libdir} -lhddvd
+        \\Version: 0.3.2
+        \\Libs: -L${libdir} -lhddvd-isoplay
         \\Cflags: -I${includedir}
         \\
     );
-    lib_step.dependOn(&b.addInstallFile(pc, "lib/pkgconfig/libhddvd.pc").step);
+    lib_step.dependOn(&b.addInstallFile(pc, "lib/pkgconfig/libhddvd-isoplay.pc").step);
     b.getInstallStep().dependOn(lib_step);
     const render = b.addExecutable(.{
         .name = "hddvd-render",

@@ -1,7 +1,7 @@
-# libhddvd
+# libhddvd-isoplay
 
-[![build](https://github.com/hackerslash/libhddvd/actions/workflows/lib.yml/badge.svg)](https://github.com/hackerslash/libhddvd/actions/workflows/lib.yml)
-[![release](https://img.shields.io/github/v/release/hackerslash/libhddvd)](https://github.com/hackerslash/libhddvd/releases/latest)
+[![build](https://github.com/hackerslash/libhddvd-isoplay/actions/workflows/lib.yml/badge.svg)](https://github.com/hackerslash/libhddvd-isoplay/actions/workflows/lib.yml)
+[![release](https://img.shields.io/github/v/release/hackerslash/libhddvd-isoplay)](https://github.com/hackerslash/libhddvd-isoplay/releases/latest)
 [![license](https://img.shields.io/badge/license-LGPL--2.1-blue)](LICENSE)
 
 Plays HD DVDs, menus included, in any media player: what libbluray is to Blu-ray. A C library with no player
@@ -31,7 +31,7 @@ for (;;) {
 ```
 
 The API is [`include/hddvd.h`](include/hddvd.h); [`examples/play.c`](examples/play.c) is a complete program.
-Prebuilt libraries for macOS, Windows and Linux are on the [releases](https://github.com/hackerslash/libhddvd/releases)
+Prebuilt libraries for macOS, Windows and Linux are on the [releases](https://github.com/hackerslash/libhddvd-isoplay/releases)
 page. To build, with [Zig](https://ziglang.org) 0.17: `zig build` (`zig build test` for the tests; Linux also needs `libasound2-dev`).
 
 Keys are read from `KEYDB.cfg` where libaacs looks (`~/.config/aacs/`, `~/Library/Preferences/aacs/`,
@@ -46,4 +46,4 @@ departs from the [specification](https://github.com/amp64/hddvd-docs).
 ## Credits
 
 Builds on [vlc-hddvd](https://github.com/chubiduwa/vlc-hddvd); third-party licenses are in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). libhddvd is LGPL 2.1 or later.
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). libhddvd-isoplay is LGPL 2.1 or later.
